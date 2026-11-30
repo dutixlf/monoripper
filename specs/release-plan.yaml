@@ -1,8 +1,8 @@
 schema_version: 1
 status: in_progress
 release:
-  version: 0.1.0-prototype
-  version_status: set_in_package_json_not_published
+  version: 0.2.0-prototype
+  version_status: set_in_package_json
   goal: Managed Elysia contexts, immutable releases, and later expansion to multiple nodes.
 ordering: Dependency-first. Among available steps, prioritize value per unit of complexity without invented WSJF numbers.
 epics:

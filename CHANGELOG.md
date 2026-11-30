@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0-prototype
+
+Removes every runtime dependency of the published package. All APIs remain provisional.
+
+- The package has no runtime dependencies. The gRPC control API runs on Bun's `node:http2` with a built-in proto3 codec instead of
+  `@grpc/grpc-js` and `@grpc/proto-loader` (which pulled in protobufjs, its install script and eval-based codegen, yargs and 20+ transitive packages).
+  The wire protocol and `control.proto` are unchanged; grpc-js remains a development dependency to test interoperability.
+- `typescript` is an optional peer dependency, needed only by `check` and `pack`. Without it they fail with `MISSING_DEPENDENCY`.
+
 ## 0.1.0-prototype
 
 First prototype of the full release plan (e01–e03). All APIs are provisional. Automated checks pass; user acceptance is pending.

@@ -104,3 +104,16 @@ Scope: release and cluster boundaries added since `146b9f1`, with the final SDK 
 - No runtime dependencies added. The only tracked private keys in the release diff are the explicitly public TLS test fixtures, not included in the package.
 
 No unresolved high-severity issue found in the reviewed flows. This is a self-review, not a production security audit.
+
+## 0.2.0-prototype pre-tag review
+
+Scope: the built-in gRPC transport and codec that replace `@grpc/grpc-js` and `@grpc/proto-loader`.
+
+- The control credential is still compared with `timingSafeEqual` before scope checks and any decoded field reaches the controller. Missing, repeated or wrong `authorization` values return `UNAUTHENTICATED`.
+- Request and response bodies stop buffering above 1 MiB plus the frame header. Compressed frames, extra messages, truncated varints and fields, wrong wire types and over-long varints are rejected; unknown fields are skipped.
+- Unexpected handler errors return the generic `Internal error`; only `MonoripperError` messages reach clients, as before.
+- TLS clients verify the server certificate through `node:http2` with the supplied CA and optional server name. Tests reject an untrusted CA, a missing CA and a wrong name.
+- Loopback-only plaintext binding and client address validation are unchanged.
+- Socket's dependency alerts (install script, eval, unmaintained packages) came from protobufjs, yargs and typescript; the package now has no runtime dependencies, and typescript is an optional peer for `check`/`pack`.
+
+No unresolved high-severity issue found. This is a self-review, not a production security audit.

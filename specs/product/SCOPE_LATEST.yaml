@@ -60,8 +60,8 @@ out_of_scope:
     reason: Network failures require an explicit call contract.
   - item: Automatic business data and database migration rollback.
     reason: The application and a separate migration process own this responsibility.
-  - item: Other web frameworks and runtimes in the first version.
-    reason: Deferred until the model is validated on Elysia and Bun.
+  - item: Web frameworks other than Elysia and plain Bun.serve, and runtimes other than Bun, in the first version.
+    reason: Deferred until the model is validated on Bun. Bun.serve contexts were added before publication (ADR 0004).
   - item: Endless HTTP streams beyond the request timeout and cross-replica WebSocket fan-out.
     reason: WebSocket relay and bounded SSE are in e01s04; longer HTTP streams and fan-out need a separate contract.
   - item: Safe multi-tenant execution of untrusted user applications.
@@ -71,8 +71,8 @@ out_of_scope:
   - item: Git integration in release management.
     reason: Rejected during discussion. CI delivers a built release to the registry.
 constraints:
-  distribution: One npm package. Name availability is not verified yet.
-  first_framework: Elysia
+  distribution: One npm package, `monoripper`, published under the `prototype` dist-tag.
+  first_framework: Bun.serve handlers or Elysia (optional peer)
   first_runtime: Bun
   deployment: Linux and containers. Other operating systems are outside the first verified matrix.
   architecture_policy: Import linting and explicit errors are sufficient for the prototype.

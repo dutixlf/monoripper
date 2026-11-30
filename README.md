@@ -2,7 +2,7 @@
 
 Run selected application contexts — plain `Bun.serve()` handlers or Elysia apps — in separate Bun processes through one HTTP gateway.
 
-**Status: prototype `0.1.0-prototype`, not production-ready. The package is unpublished.**
+**Status: prototype `0.1.0-prototype`, not production-ready. Install with `bun add monoripper@prototype`.**
 Selected contexts, background contexts, replicas, resource lifecycles, linting, local config, gRPC scale/status, worker recovery,
 persistent desired state, health/readiness, Prometheus metrics, trusted-proxy client addresses, JSON logs, and relayed WebSockets are implemented,
 as are immutable releases with a private registry, deploy/rollback of selected contexts, node agents on other machines,

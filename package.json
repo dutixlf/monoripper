@@ -4,6 +4,23 @@
   "description": "Run selected Bun.serve or Elysia application contexts in isolated Bun processes.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dutixlf/monoripper.git"
+  },
+  "homepage": "https://github.com/dutixlf/monoripper#readme",
+  "bugs": {
+    "url": "https://github.com/dutixlf/monoripper/issues"
+  },
+  "keywords": [
+    "bun",
+    "bun.serve",
+    "elysia",
+    "microservices",
+    "modular-monolith",
+    "gateway",
+    "process-manager"
+  ],
   "packageManager": "bun@1.3.13",
   "engines": {
     "bun": ">=1.3.13"
@@ -15,7 +32,7 @@
     }
   },
   "bin": {
-    "monoripper": "./dist/cli.js"
+    "monoripper": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -24,6 +41,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "prepublishOnly": "bun run build",
     "test": "bun test tests",
     "typecheck": "tsc --noEmit",
     "build": "rm -rf dist && bun build src/index.ts src/cli.ts src/worker.ts src/pack-build.ts --target bun --external elysia --external @grpc/grpc-js --external @grpc/proto-loader --splitting --outdir dist --entry-naming '[name].js' --chunk-naming 'chunk-[hash].js' && cp src/control.proto dist/control.proto && tsc -p tsconfig.build.json",

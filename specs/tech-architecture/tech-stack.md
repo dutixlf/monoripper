@@ -50,7 +50,7 @@ Each object belongs to a `project` and `environment`. Identical context names su
 
 | Component | Responsibility | Reason for separation |
 | --- | --- | --- |
-| SDK / Elysia adapter | Context declarations and complete Elysia app construction | Keep framework-specific behavior out of the runtime |
+| SDK / context adapters | Context declarations; Bun.serve handlers or a complete Elysia app | Keep framework-specific behavior out of the runtime |
 | Gateway | Ownership, ready-replica selection, HTTP forwarding | Stable public address as processes change |
 | Controller | Desired state, operations, placement, revisions | One mutation owner instead of command races |
 | Agent | Spawn, readiness, heartbeat, drain, exit | One process mechanism locally and on remote nodes |

@@ -1,6 +1,6 @@
-import { Elysia, type AnyElysia } from 'elysia'
+import type { AnyElysia } from 'elysia'
 import { pathToFileURL } from 'node:url'
-import type { AppDefinition, ContextDefinition, ResourceDefinition } from './definitions'
+import type { AppDefinition, BunServeHandlers, BunServed, ContextDefinition, ContextInput, Ownership, ResourceDefinition } from './definitions'
 import { ownsRoute } from './ownership'
 
 export interface WorkerSpec {
@@ -11,11 +11,12 @@ export interface WorkerSpec {
   shutdownTimeoutMs?: number
   websocket: { maxMessageBytes: number; idleTimeoutSeconds: number; maxBufferedBytes: number }
 }
+interface Listener { server: Bun.Server<unknown>; close(): Promise<unknown> }
 
-let app: AnyElysia | undefined
+let listener: Listener | undefined
 let context: ContextDefinition | undefined
 const resources: { definition: ResourceDefinition<unknown>; value: unknown }[] = []
-let stopHooks: NonNullable<AnyElysia['event']['stop']> = []
+let stopHooks: (() => unknown)[] = []
 let stopping = false
 let started = false
 let disconnectTimeoutMs = 10_000
@@ -31,8 +32,8 @@ async function cleanup(): Promise<void> {
   stopPromise = (async () => {
     const errors: unknown[] = []
     const attempt = async (action: () => unknown) => { try { await action() } catch (error) { errors.push(error) } }
-    if (app?.server) await attempt(() => stopServer(app!))
-    for (const hook of stopHooks) await attempt(() => hook.fn(app!))
+    if (listener) await attempt(() => closeListener(listener!))
+    for (const hook of stopHooks) await attempt(hook)
     if (context?.stop) await attempt(() => context!.stop!())
     for (const item of resources.toReversed()) if (item.definition.stop) await attempt(() => item.definition.stop!(item.value))
     if (errors.length) throw new AggregateError(errors, errors.map(messageOf).join('; '))
@@ -44,13 +45,29 @@ async function cleanup(): Promise<void> {
  * Bun 1.3.13 never settles a graceful stop() after a WebSocket upgrade, and a server-initiated close leaves the
  * socket counted as pending so a forced stop can hang. Stop listening, let running handlers finish, then force.
  */
-async function stopServer(app: AnyElysia): Promise<void> {
-  const server = app.server!
+async function closeListener({ server, close }: Listener): Promise<void> {
   server.stop(false).catch(() => {})
   const deadline = performance.now() + disconnectTimeoutMs
   while (server.pendingRequests > 0 && performance.now() < deadline) await Bun.sleep(10)
-  await Promise.race([app.stop(true), Bun.sleep(100)]) // The listener is already closed if this stays pending.
+  await Promise.race([close(), Bun.sleep(100)]) // The listener is already closed if this stays pending.
 }
+
+/** Runtime requests answered before application code; anything without the internal credential is refused. */
+function guard(request: Request, token: string): Response | Promise<Response> | undefined {
+  if (request.headers.get('x-monoripper-token') !== token) return new Response('Forbidden', { status: 403 })
+  if (request.headers.get('x-monoripper-metrics') === '1') return metricsResponse()
+  if (stopping) return new Response('Draining', { status: 503 })
+  if (request.headers.get('x-monoripper-probe') === '1') return new Response(null, { status: 204 })
+}
+
+function unhandled(error: unknown): Response {
+  send({ type: 'diagnostic', code: 'UNHANDLED_APPLICATION_ERROR', message: messageOf(error) })
+  return Response.json({ error: 'INTERNAL_ERROR' }, { status: 500 })
+}
+
+// A socket whose sends outrun the gateway beyond maxBufferedBytes closes instead of growing without bound or dropping messages.
+const socketLimits = (spec: WorkerSpec) => ({ maxPayloadLength: spec.websocket.maxMessageBytes, idleTimeout: spec.websocket.idleTimeoutSeconds,
+  perMessageDeflate: false, backpressureLimit: spec.websocket.maxBufferedBytes, closeOnBackpressureLimit: true })
 
 async function start(spec: WorkerSpec): Promise<void> {
   disconnectTimeoutMs = spec.shutdownTimeoutMs ?? 10_000
@@ -72,32 +89,51 @@ async function start(spec: WorkerSpec): Promise<void> {
     || (context.metrics !== undefined && typeof context.metrics !== 'function')) {
     throw new Error('Context must export valid create/stop/metrics functions as default')
   }
-  const base = new Elysia().onRequest(({ request }) => {
-    if (request.headers.get('x-monoripper-token') !== spec.token) return new Response('Forbidden', { status: 403 })
-    if (request.headers.get('x-monoripper-metrics') === '1') return metricsResponse()
-    if (stopping) return new Response('Draining', { status: 503 })
-    if (request.headers.get('x-monoripper-probe') === '1') return new Response(null, { status: 204 })
-  })
-  app = base
-  const created = await context.create({
-    app: base,
+  const elysia = await loadElysia()
+  const base: AnyElysia | undefined = elysia && new elysia.Elysia().onRequest(({ request }) => guard(request, spec.token))
+  const marker = Object.freeze({}) as BunServed
+  let handlers: BunServeHandlers<unknown, string> | undefined
+  const input: ContextInput = {
+    get app(): AnyElysia {
+      if (!base) throw new Error('create({ app }) needs the elysia package; install it or return serve({ ... })')
+      return base
+    },
+    serve(options) {
+      if (handlers) throw new Error('serve() may be called once per context')
+      handlers = options as BunServeHandlers<unknown, string>
+      return marker
+    },
     signal: lifetime.signal,
     resources: { get<T>(name: string): T {
       if (!values.has(name)) throw new Error(`Resource not initialized: ${name}`)
       return values.get(name) as T
     } },
-  })
-  if (created !== base) throw new Error('Context must return the provided app; compose plugins with app.use()')
+  }
+  const created = await context.create(input)
+  let port: number
+  if (created === marker) port = startServe(spec, declaration.owns, handlers!)
+  else if (base && created === base && !handlers) port = await startElysia(spec, declaration.owns, base)
+  else throw new Error('Context must return the provided app or the result of serve(); compose Elysia plugins with app.use()')
+  if (stopping) throw new Error('Stopped during startup')
+  send({ type: 'ready', token: spec.token, port, pid: process.pid })
+}
+
+/** Elysia is an optional peer; contexts that only call serve() run without it. */
+async function loadElysia(): Promise<typeof import('elysia') | undefined> {
+  try { Bun.resolveSync('elysia', import.meta.dir) } catch { return undefined }
+  return import('elysia')
+}
+
+async function startElysia(spec: WorkerSpec, owns: Ownership[], app: AnyElysia): Promise<number> {
   if (app.server) throw new Error('Context must not call listen(); Monoripper owns the server')
   await app.modules
   const fallback: NonNullable<AnyElysia['event']['error']>[number] = { fn: ({ code, error }) => {
     if (code === 'NOT_FOUND' || code === 'VALIDATION' || code === 'PARSE' || code === 'INVALID_COOKIE_SIGNATURE') return
-    send({ type: 'diagnostic', code: 'UNHANDLED_APPLICATION_ERROR', message: messageOf(error) })
-    return Response.json({ error: 'INTERNAL_ERROR' }, { status: 500 })
+    return unhandled(error)
   } }
   for (const route of app.routes) {
     // Elysia registers .ws() routes as WS; the gateway matches their upgrade requests as GET.
-    if (route.method === '$INTERNALWS' || !ownsRoute(declaration.owns, route.method === 'WS' ? 'GET' : route.method, route.path)) {
+    if (route.method === '$INTERNALWS' || !ownsRoute(owns, route.method === 'WS' ? 'GET' : route.method, route.path)) {
       throw new Error(`Route outside ownership or unsupported: ${route.method} ${route.path}`)
     }
     route.hooks.error ??= []
@@ -108,17 +144,64 @@ async function start(spec: WorkerSpec): Promise<void> {
   // Elysia 1.4 invokes these hooks without awaiting them. The pinned adapter takes
   // ownership so async startup failures and cleanup finish before ready/exit.
   const startHooks = [...(app.event.start ?? [])]
-  stopHooks = [...(app.event.stop ?? [])]
+  stopHooks = (app.event.stop ?? []).map(hook => () => hook.fn(app))
   app.event.start = []
   app.event.stop = []
-  app.listen({ hostname: '127.0.0.1', port: 0, maxRequestBodySize: spec.maxRequestBodyBytes,
-    // Limits only: Elysia merges its own .ws() dispatch handlers into this object. A socket whose sends outrun
-    // the gateway beyond maxBufferedBytes closes instead of growing without bound or dropping messages.
-    websocket: { maxPayloadLength: spec.websocket.maxMessageBytes, idleTimeout: spec.websocket.idleTimeoutSeconds, perMessageDeflate: false,
-      backpressureLimit: spec.websocket.maxBufferedBytes, closeOnBackpressureLimit: true } as Bun.WebSocketHandler<unknown> })
+  // Limits only: Elysia merges its own .ws() dispatch handlers into this object.
+  app.listen({ hostname: '127.0.0.1', port: 0, maxRequestBodySize: spec.maxRequestBodyBytes, websocket: socketLimits(spec) as Bun.WebSocketHandler<unknown> })
+  listener = { server: app.server!, close: () => app.stop(true) }
   for (const hook of startHooks) await hook.fn(app)
-  if (stopping) throw new Error('Stopped during startup')
-  send({ type: 'ready', token: spec.token, port: app.server!.port, pid: process.pid })
+  return app.server!.port!
+}
+
+type Respond = (this: Bun.Server<unknown>, request: Request, server: Bun.Server<unknown>) => unknown
+const methods = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'])
+const listenerKeys = new Set(['routes', 'fetch', 'websocket', 'error'])
+
+function startServe(spec: WorkerSpec, owns: Ownership[], handlers: BunServeHandlers<unknown, string>): number {
+  if (!handlers || typeof handlers !== 'object') throw new Error('serve() takes Bun.serve options')
+  for (const key of Object.keys(handlers)) if (!listenerKeys.has(key)) throw new Error(`serve() must not set ${key}; Monoripper owns the listener`)
+  const { routes, fetch, websocket, error } = handlers
+  if ((routes !== undefined && (!routes || typeof routes !== 'object')) || (fetch !== undefined && typeof fetch !== 'function')
+    || (error !== undefined && typeof error !== 'function') || (websocket !== undefined && (!websocket || typeof websocket !== 'object'))) {
+    throw new Error('serve() got invalid routes, fetch, websocket or error')
+  }
+  if (!routes && !fetch) throw new Error('serve() needs routes or fetch')
+  const guarded = (respond: Respond) => function (this: Bun.Server<unknown>, request: Request, server: Bun.Server<unknown>) {
+    return guard(request, spec.token) ?? respond.call(server, request, server)
+  }
+  const handler = (path: string, method: string, value: unknown): Respond => {
+    if (!ownsRoute(owns, method, path)) throw new Error(`Route outside ownership or unsupported: ${method} ${path}`)
+    if (typeof value === 'function') return guarded(value as Respond)
+    // Static routes still pass the guard, so they become handlers instead of Bun's cached responses.
+    if (value instanceof Response) return guarded(() => value.clone())
+    if (value instanceof Blob) return guarded(() => new Response(value))
+    throw new Error(`Route outside ownership or unsupported: ${method} ${path}`)
+  }
+  const table: Record<string, unknown> = {}
+  for (const [path, value] of Object.entries(routes ?? {})) {
+    if (value === false) table[path] = false
+    else if (typeof value === 'function' || value instanceof Response || value instanceof Blob) table[path] = handler(path, 'ALL', value)
+    else if (value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length && Object.keys(value).every(method => methods.has(method))) {
+      table[path] = Object.fromEntries(Object.entries(value).map(([method, item]) => [method, handler(path, method, item)]))
+    } else throw new Error(`Route outside ownership or unsupported: ALL ${path}`)
+  }
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0, development: false, maxRequestBodySize: spec.maxRequestBodyBytes,
+    routes: table, fetch: guarded(fetch ?? (() => new Response('Not Found', { status: 404 }))),
+    async error(this: Bun.Server<unknown>, failure: Bun.ErrorLike) {
+      if (error) {
+        try {
+          const response = await error.call(this, failure)
+          if (response instanceof Response) return response
+        } catch (handlerError) { return unhandled(handlerError) }
+      }
+      return unhandled(failure)
+    },
+    ...(websocket ? { websocket: { ...websocket, ...socketLimits(spec) } } : {}),
+  } as Bun.Serve.Options<unknown>)
+  listener = { server, close: () => server.stop(true) }
+  return server.port!
 }
 
 async function metricsResponse(): Promise<Response> {

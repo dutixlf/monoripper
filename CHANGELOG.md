@@ -4,9 +4,15 @@
 
 First prototype of the full release plan (e01–e03). All APIs are provisional. Automated checks pass; user acceptance is pending.
 
+### Bun.serve contexts
+
+- `create({ serve })` runs plain `Bun.serve()` routes, `fetch`, `websocket` and `error` handlers, with Bun's types and the same
+  ownership checks, gateway, drain, metrics and WebSocket relay as Elysia contexts ([ADR 0004](specs/adr/0004-bun-serve-contexts.md)).
+- `elysia` is an optional peer; a release pins Elysia only when its code imports it.
+
 ### Local runtime (e01)
 
-- Selected Elysia contexts in separate Bun processes behind one HTTP gateway, with explicit route ownership and an import boundary checker.
+- Selected contexts in separate Bun processes behind one HTTP gateway, with explicit route ownership and an import boundary checker.
 - Replicas, resources, background contexts, worker recovery with a restart budget, and drain of response bodies.
 - Protobuf gRPC control (status, scale, operations) with idempotent request IDs and durable desired state.
 - Health, readiness and Prometheus metrics, trusted-proxy client addresses and JSON logs.
@@ -16,7 +22,7 @@ First prototype of the full release plan (e01–e03). All APIs are provisional. 
 ### Releases (e02)
 
 - `monoripper pack`: deterministic, location-independent release archives with shared chunks, bundled dependencies and assets;
-  Elysia and the SDK are shared with the runtime; boundary violations, unresolved imports and native addons are refused.
+  Elysia (when imported) and the SDK are shared with the runtime; boundary violations, unresolved imports and native addons are refused.
 - `monoripper registry` and `publish`: content-addressed storage with separate read/write credentials, digest and archive validation,
   safe repeats, size limits and `507` on storage exhaustion.
 - Release-mode runtime (`release` instead of `app`): verified read-only cache, offline start from cache, bootstrap for new state only.

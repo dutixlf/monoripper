@@ -16,7 +16,7 @@ async function syncDirectory(path: string) {
 }
 
 /**
- * Read-only extracted releases at `<directory>/<project>/<hex>`. The cache root also links the runtime's Elysia and
+ * Read-only extracted releases at `<directory>/<project>/<hex>`. The cache root also links the runtime's Elysia, if any, and
  * Monoripper SDK, so release code resolves the same module instances as the worker without installing anything.
  */
 export class ReleaseCache {
@@ -25,9 +25,12 @@ export class ReleaseCache {
 
   static async open(directory: string, registry?: RegistryEndpoint, maxArchiveBytes?: number): Promise<ReleaseCache> {
     await mkdir(join(directory, 'node_modules'), { recursive: true, mode: 0o755 })
-    const link = join(directory, 'node_modules/elysia'), temporary = `${link}.${crypto.randomUUID()}`
-    await symlink(elysiaDirectory(), temporary, 'dir')
-    await rename(temporary, link)
+    const link = join(directory, 'node_modules/elysia'), elysia = elysiaDirectory()
+    if (elysia) {
+      const temporary = `${link}.${crypto.randomUUID()}`
+      await symlink(elysia, temporary, 'dir')
+      await rename(temporary, link)
+    } else await rm(link, { force: true })
     const sdk = join(directory, 'node_modules/monoripper')
     await mkdir(sdk, { recursive: true })
     const index = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './index.ts' : './index.js', import.meta.url))

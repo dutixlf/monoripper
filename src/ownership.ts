@@ -57,7 +57,7 @@ export function validateApp(app: AppDefinition): void {
   }
 }
 
-/** Conservative check: an Elysia route's whole dynamic pattern must fit one ownership rule. */
+/** Conservative check: a route's whole dynamic pattern (Elysia or Bun.serve syntax) must fit one ownership rule. */
 export function ownsRoute(rules: Ownership[], method: string, path: string): boolean {
   const routeMethod = method === 'ALL' ? '*' : method
   return rules.some(rule => {

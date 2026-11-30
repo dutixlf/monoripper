@@ -10,7 +10,8 @@ import { validateApp } from './ownership'
 
 /** Bumped when the worker/SDK contract a release relies on changes incompatibly. */
 export const RELEASE_ABI = 1
-export interface ReleaseCompatibility { bun: string; monoripper: number; elysia: string; platform: string; arch: string }
+/** `elysia` is present only when release code imports it; the runtime must then supply the same version. */
+export interface ReleaseCompatibility { bun: string; monoripper: number; elysia?: string; platform: string; arch: string }
 export interface ReleaseManifest {
   schemaVersion: 1
   project: string
@@ -28,9 +29,10 @@ const shared = ['elysia', 'monoripper']
 export function runtimeVersion(): string {
   return JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version
 }
-/** Directory of the Elysia copy this runtime loads; releases share it instead of bundling their own. */
-export function elysiaDirectory(): string {
-  let directory = dirname(Bun.resolveSync('elysia', fileURLToPath(new URL('.', import.meta.url))))
+/** Directory of the Elysia copy this runtime loads, if installed; releases share it instead of bundling their own. */
+export function elysiaDirectory(): string | undefined {
+  let directory: string
+  try { directory = dirname(Bun.resolveSync('elysia', fileURLToPath(new URL('.', import.meta.url)))) } catch { return undefined }
   while (directory !== dirname(directory)) {
     const file = join(directory, 'package.json')
     if (existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).name === 'elysia') return directory
@@ -39,14 +41,15 @@ export function elysiaDirectory(): string {
   return fail('ELYSIA_NOT_FOUND', 'Cannot locate the runtime Elysia package')
 }
 export function runtimeCompatibility(): ReleaseCompatibility {
-  const elysia = JSON.parse(readFileSync(join(elysiaDirectory(), 'package.json'), 'utf8')).version
-  return { bun: Bun.version, monoripper: RELEASE_ABI, elysia, platform: process.platform, arch: process.arch }
+  const directory = elysiaDirectory()
+  const elysia: string | undefined = directory && JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).version
+  return { bun: Bun.version, monoripper: RELEASE_ABI, ...(elysia ? { elysia } : {}), platform: process.platform, arch: process.arch }
 }
 export function assertCompatible(manifest: ReleaseManifest): void {
   const runtime = runtimeCompatibility()
-  for (const key of Object.keys(runtime) as (keyof ReleaseCompatibility)[]) {
+  for (const key of Object.keys(manifest.compatibility) as (keyof ReleaseCompatibility)[]) {
     if (manifest.compatibility[key] !== runtime[key]) {
-      fail('RELEASE_INCOMPATIBLE', `Release was built for ${key} ${manifest.compatibility[key]}; this runtime has ${runtime[key]}`)
+      fail('RELEASE_INCOMPATIBLE', `Release was built for ${key} ${manifest.compatibility[key]}; this runtime has ${runtime[key] ?? 'none'}`)
     }
   }
 }
@@ -59,8 +62,9 @@ export function validateReleaseManifest(manifest: unknown, files?: Set<string>):
   if (value.schemaVersion !== 1) fail('INVALID_RELEASE', 'Unsupported release schemaVersion')
   if (value.label !== undefined && (typeof value.label !== 'string' || !/^[\x21-\x7e]{1,128}$/.test(value.label))) fail('INVALID_RELEASE', 'Invalid release label')
   const compatibility = value.compatibility
-  if (!object(compatibility) || Object.keys(compatibility).sort().join() !== 'arch,bun,elysia,monoripper,platform'
-    || !Number.isSafeInteger(compatibility.monoripper) || [compatibility.bun, compatibility.elysia, compatibility.platform, compatibility.arch].some(item => typeof item !== 'string' || !/^[\w.+-]{1,64}$/.test(item))) {
+  if (!object(compatibility) || !['arch,bun,elysia,monoripper,platform', 'arch,bun,monoripper,platform'].includes(Object.keys(compatibility).sort().join())
+    || !Number.isSafeInteger(compatibility.monoripper) || [compatibility.bun, compatibility.platform, compatibility.arch, ...('elysia' in compatibility ? [compatibility.elysia] : [])]
+      .some(item => typeof item !== 'string' || !/^[\w.+-]{1,64}$/.test(item))) {
     fail('INVALID_RELEASE', 'Invalid release compatibility')
   }
   try { validateApp(value as AppDefinition) } catch (error) { fail('INVALID_RELEASE', error instanceof Error ? error.message : 'Invalid contexts') }
@@ -112,8 +116,8 @@ async function listFiles(directory: string, base = directory): Promise<string[]>
 }
 
 /**
- * Bundles every context and resource entry with shared chunks into a deterministic archive. Elysia and the Monoripper
- * SDK stay external and are supplied by the runtime; any other import must be bundled or be a Bun/Node builtin.
+ * Bundles every context and resource entry with shared chunks into a deterministic archive. Elysia, when imported, and the
+ * Monoripper SDK stay external and are supplied by the runtime; any other import must be bundled or be a Bun/Node builtin.
  */
 export async function pack(options: { app: string; out: string; label?: string }): Promise<PackResult> {
   const { loadApp } = await import('./config')
@@ -141,10 +145,12 @@ export async function pack(options: { app: string; out: string; label?: string }
     type Imports = { imports: { path: string; external?: boolean }[] }
     const metafile = build.metafile as { inputs: Record<string, Imports>; outputs: Record<string, Imports & { entryPoint?: string }> } | undefined
     if (!metafile) return fail('PACK_FAILED', 'Bun did not produce build metadata')
+    let importsElysia = false
     for (const [file, input] of Object.entries(metafile.inputs)) {
       for (const item of input.imports) {
         if (!item.external || sdkEntries.has(resolve(cwd, dirname(file), item.path)) || sdkEntries.has(resolve(cwd, dirname(file), (item as { original?: string }).original ?? ''))) continue
         const bare = item.path.startsWith('@') ? item.path.split('/').slice(0, 2).join('/') : item.path.split('/')[0]!
+        if (bare === 'elysia') importsElysia = true
         if (!shared.includes(bare) && !isBuiltin(item.path) && !item.path.startsWith('bun:') && item.path !== 'bun') {
           fail('PACK_UNRESOLVED_IMPORT', `${file} imports ${item.path}, which is neither bundled nor provided by the runtime`)
         }
@@ -156,8 +162,10 @@ export async function pack(options: { app: string; out: string; label?: string }
       if (output.entryPoint) outputs.set(resolve(cwd, output.entryPoint), file.replace(/^\.\//, ''))
     }
     const entryFor = (source: string) => outputs.get(source) ?? fail('PACK_FAILED', `No build output for ${relative(root, source)}`)
+    const { elysia, ...compatibility } = runtimeCompatibility()
+    if (importsElysia && !elysia) fail('ELYSIA_NOT_FOUND', 'Release code imports elysia, but this runtime cannot load it; install elysia next to monoripper')
     const manifest: ReleaseManifest = {
-      schemaVersion: 1, project: app.project, ...(options.label ? { label: options.label } : {}), compatibility: runtimeCompatibility(),
+      schemaVersion: 1, project: app.project, ...(options.label ? { label: options.label } : {}), compatibility: { ...compatibility, ...(importsElysia ? { elysia } : {}) },
       contexts: Object.fromEntries(Object.entries(app.contexts).map(([name, context]) => [name, {
         entry: entryFor(resolve(root, context.entry)), owns: structuredClone(context.owns), ...(context.resources ? { resources: [...context.resources] } : {}),
       }])),

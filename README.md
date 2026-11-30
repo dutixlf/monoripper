@@ -1,6 +1,6 @@
 # Monoripper
 
-Run selected Elysia contexts in separate Bun processes through one HTTP gateway.
+Run selected application contexts — plain `Bun.serve()` handlers or Elysia apps — in separate Bun processes through one HTTP gateway.
 
 **Status: prototype `0.1.0-prototype`, not production-ready. The package is unpublished.**
 Selected contexts, background contexts, replicas, resource lifecycles, linting, local config, gRPC scale/status, worker recovery,
@@ -10,9 +10,10 @@ request context with explicit cross-context calls, and bounded autoscaling. See 
 
 ## Requirements
 
-Verified environment: Linux, Bun **1.3.13**, Elysia **1.4.30**.
+Verified environment: Linux, Bun **1.3.13**, optionally Elysia **1.4.30**.
 With Nix, `nix develop` provides the pinned Bun, bun2nix, and Python. The flake pins nixpkgs `nixos-26.05` and fails evaluation if its Bun differs from `.bun-version`.
-`elysia` is an exact peer dependency, so the application and the runtime share one Elysia copy.
+`elysia` is an optional exact peer dependency: install it only for Elysia contexts, so the application and the runtime share one Elysia copy.
+Without Elysia, keep `skipLibCheck: true` (the `bun init` default); the SDK declarations reference Elysia's types.
 Install project dependencies with Bun, not npm.
 
 ## Quick start from this repository
@@ -46,9 +47,11 @@ export const app = defineApp({
   },
 })
 
-// contexts/user.ts is a separate file with a default export.
+// contexts/user.ts is a separate file with a default export. `serve` takes what you would pass to Bun.serve().
 export default defineContext({
-  create: ({ app }) => app.get('/api/user/status', () => ({ pid: process.pid })),
+  create: ({ serve }) => serve({
+    routes: { '/api/user/status': { GET: () => Response.json({ pid: process.pid }) } },
+  }),
 })
 
 // CLI alternative: import app from the manifest and start the runtime programmatically.
@@ -62,9 +65,19 @@ const runtime = await monoripper.serve({
 await runtime.stop()
 ```
 
-The three snippets belong to separate files. The complete runnable example is in `examples/local/`.
-The context factory returns the supplied `app`. Use `app.use(plugin)` for existing Elysia routers.
-Do not call `.listen()` inside a context. The adapter awaits async `onStart`/`onStop` hooks and closes resources in reverse order.
+The three snippets belong to separate files. The complete runnable example (Elysia) is in `examples/local/`.
+
+The context factory returns either the result of `serve(options)` or the supplied Elysia `app`:
+
+- **Bun.serve.** `serve()` accepts `routes`, `fetch`, `websocket` and `error` with Bun's own types, so `request.params` and `ws.data` infer as with `Bun.serve()`.
+  Monoripper owns the listener: host, port, TLS, `development`, body and WebSocket limits are refused or overridden. Do not call `Bun.serve()` yourself.
+  Every route path and method must fit `owns`; a bare handler or static `Response` serves all methods, so it needs a `*` rule. HTML imports are not supported.
+  `fetch` handles requests no route matches; the gateway forwards only owned paths, but `fetch` itself is not checked. Without `fetch`, unmatched requests get 404.
+  An `error` handler that returns a Response handles the error; otherwise the runtime reports it and answers 500. Use `stop()` for cleanup.
+- **Elysia.** Return the supplied `app`; use `app.use(plugin)` for existing routers. Reading `app` needs the `elysia` package.
+  Do not call `.listen()` inside a context. The adapter awaits async `onStart`/`onStop` hooks.
+
+Resources close in reverse order after the server stops.
 The worker cleans up after startup failure, a stop signal, or loss of its parent IPC connection.
 Programmatic `serve` accepts an optional `startupSignal` to cancel initialization. After it resolves, use `Runtime.stop()`.
 The CLI handles SIGTERM/SIGINT during worker startup as well as normal service. Cleanup failures remain errors.
@@ -176,7 +189,7 @@ This callback is for operators. Application messages can contain sensitive data.
 
 ## WebSocket and streaming
 
-A context serves WebSockets with plain Elysia `.ws()`. Clients connect to the normal public port; the gateway relays each socket to one replica.
+A context serves WebSockets with `server.upgrade()` and a `websocket` handler passed to `serve()`, or with plain Elysia `.ws()`. Clients connect to the normal public port; the gateway relays each socket to one replica.
 
 ```ts
 // monoripper.app.ts: the upgrade request is a GET, so a GET (or *) rule must own the path.
@@ -190,7 +203,17 @@ const live = new Elysia().ws('/api/live/updates', {
 export default defineContext({ create: ({ app }) => app.use(live) })
 ```
 
-The runnable version is [examples/websocket](examples/websocket/README.md). The worker passes Monoripper's limits to its own Bun server; do not call `.listen()`.
+```ts
+// The same with Bun.serve options.
+export default defineContext({
+  create: ({ serve }) => serve({
+    fetch: (request, server) => server.upgrade(request, { data: { joined: Date.now() } }) ? undefined : new Response('Upgrade required', { status: 426 }),
+    websocket: { data: {} as { joined: number }, message(ws, message) { ws.send(message) } },
+  }),
+})
+```
+
+The runnable version is [examples/websocket](examples/websocket/README.md). The worker passes Monoripper's limits to its own Bun server; do not call `.listen()` or `Bun.serve()`.
 
 ```ts
 // Defaults. maxBufferedBytes defaults to 4 × maxMessageBytes and must be at least maxMessageBytes.
@@ -286,7 +309,7 @@ monoripper operation --controller ... --project shop --id <operationId> --wait  
 - **pack** bundles every context and resource entry with shared chunks and npm dependencies into a deterministic ustar+gzip archive:
   `manifest.json`, `entries/`, `chunks/`, `assets/` (files imported with `with { type: 'file' }`). `elysia` and `monoripper` stay external
   and resolve to the runtime's copies. Other unresolved imports and native addons are rejected. `.env` files and environment values are never inlined.
-  The digest does not depend on where the checkout lives. The manifest pins Bun, Elysia, the release ABI, platform and architecture; runtimes refuse mismatches.
+  The digest does not depend on where the checkout lives. The manifest pins Bun, the release ABI, platform and architecture, plus Elysia when the code imports it; runtimes refuse mismatches.
 - **registry** (`monoripper registry --config`, [example](examples/releases/registry.config.ts)) stores releases per project with separate
   read (runtime) and write (CI) credentials. Uploads must match their digest and be a valid release of that project; repeats are safe;
   a full disk returns 507. Without `http.tls` it binds loopback only.
@@ -431,7 +454,7 @@ Monoripper never writes access logs or diagnostic messages to the log stream. Th
 
 Controller and ingress HA, cross-replica WebSocket fan-out, incremental surge rollouts, automatic rollback on error rates and release garbage collection are absent.
 HTTP streams stay bounded by the request timeout. Persistence saves desired state, not JS heaps or active requests.
-The HTTP port does not provide authentication. Elysia contexts must implement business auth. Public services also need a standard TLS ingress.
+The HTTP port does not provide authentication. Contexts must implement business auth. Public services also need a standard TLS ingress.
 Replicas share container or node limits. Exactly-once guarantees, strict singletons during partitions and isolation of untrusted code are not provided.
 One cluster credential is shared by the controller and all agents ([ADR 0003](specs/adr/0003-cluster-trust.md)).
 All e01–e03 automated checks pass. User UAT is still required. The container image embeds an example app; release-mode images take a bootstrap release instead.

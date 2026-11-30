@@ -24,9 +24,30 @@ export interface ServiceFetchInit extends RequestInit {
 }
 /** Explicit calls to other contexts through the gateway. Paths are routed by ownership like public requests. */
 export interface Services { fetch(path: string, init?: ServiceFetchInit): Promise<Response> }
+/** The `Bun.serve()` options a context may set. Monoripper owns the listener: host, port, TLS, body and WebSocket limits. */
+export interface BunServeHandlers<WebSocketData = undefined, R extends string = never> {
+  routes?: Bun.Serve.RoutesWithUpgrade<WebSocketData, R>
+  /** Requests no route matches. The gateway forwards only owned paths, but this handler is not checked against `owns`. */
+  fetch?(this: Bun.Server<WebSocketData>, request: Request, server: Bun.Server<WebSocketData>): Bun.MaybePromise<Response | undefined | void>
+  websocket?: Bun.WebSocketHandler<WebSocketData>
+  /** Return a Response to handle the error; otherwise the runtime reports it and answers 500. */
+  error?(this: Bun.Server<WebSocketData>, error: Bun.ErrorLike): Bun.MaybePromise<Response | undefined | void>
+}
+declare const served: unique symbol
+/** Returned by `serve()`; return it from `create` so the runtime starts the Bun server. */
+export interface BunServed { readonly [served]: true }
+export interface ContextInput {
+  /** The runtime-owned Elysia app. Reading it needs the `elysia` package. */
+  readonly app: AnyElysia
+  /** `Bun.serve()` without listener options. The runtime listens once `create` returns its result. */
+  serve<WebSocketData = undefined, R extends string = never>(options: BunServeHandlers<WebSocketData, R>): BunServed
+  resources: ResourceAccess
+  /** Aborts when the replica starts stopping; use it to end background loops. */
+  signal: AbortSignal
+}
 export interface ContextDefinition {
-  /** `signal` aborts when the replica starts stopping; use it to end background loops started in onStart. */
-  create(input: { app: AnyElysia; resources: ResourceAccess; signal: AbortSignal }): AnyElysia | Promise<AnyElysia>
+  /** Return the provided `app` (Elysia) or the result of `serve()` (Bun). */
+  create(input: ContextInput): AnyElysia | BunServed | Promise<AnyElysia | BunServed>
   stop?(): void | Promise<void>
   /** Prometheus text exposition for this replica. The runtime adds `context` and `worker` labels. */
   metrics?(): string | Promise<string>

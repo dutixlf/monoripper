@@ -115,3 +115,33 @@ test('pack rejects boundary violations and native addons; serve rejects incompat
     await expect(monoripper.serve({ release: 'ok@sha256:' + '0'.repeat(64), root: work, initial: {}, http: { port: 0 } })).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' })
   } finally { await rm(work, { recursive: true, force: true }) }
 }, 30_000)
+
+test('a Bun.serve release does not pin Elysia; a release that imports it needs the same version', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'monoripper-pack-serve-'))
+  let runtime: Awaited<ReturnType<typeof monoripper.serve>> | undefined
+  try {
+    await writeApp(join(work, 'served'), {
+      'app.ts': `export default { project: 'served', contexts: { a: { entry: './a.ts', owns: [{ method: 'GET', path: '/a/*' }] } } }\n`,
+      'a.ts': `import { defineContext } from '{{sdk}}'
+export default defineContext({ create: ({ serve }) => serve({ routes: { '/a/:name': { GET: request => new Response('hi ' + request.params.name) } } }) })
+`,
+    })
+    const built = await pack({ app: join(work, 'served/app.ts'), out: join(work, 'served.tar.gz') })
+    const files = readArchive(new Uint8Array(await readFile(built.file)))
+    const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')!.data))
+    expect(Object.keys(manifest.compatibility).sort()).toEqual(['arch', 'bun', 'monoripper', 'platform'])
+    runtime = await monoripper.serve({ release: built.file, root: work, initial: { a: { replicas: 1 } }, http: { port: 0 } })
+    expect(await fetch(new URL('/a/bun', runtime.url)).then(response => response.text())).toBe('hi bun')
+    await runtime.stop()
+    runtime = undefined
+
+    manifest.compatibility.elysia = '0.0.1'
+    files.set('manifest.json', { path: 'manifest.json', data: new TextEncoder().encode(JSON.stringify(manifest)) })
+    await writeFile(join(work, 'pinned.tar.gz'), createArchive([...files.values()]))
+    await expect(monoripper.serve({ release: join(work, 'pinned.tar.gz'), root: work, initial: {}, http: { port: 0 } }))
+      .rejects.toThrow('Release was built for elysia 0.0.1; this runtime has 1.4.30')
+  } finally {
+    await runtime?.stop()
+    await rm(work, { recursive: true, force: true })
+  }
+}, 30_000)

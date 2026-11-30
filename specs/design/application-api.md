@@ -1,4 +1,4 @@
-# Application API: Elysia, contexts, and shared modules
+# Application API: Bun.serve and Elysia contexts, and shared modules
 
 Status: target API and pseudocode; `services.fetch` and `requestContext` are implemented (e03s01). Purpose: show changes in the user application.
 For the implemented subset, see the [project README](../../README.md). Local control and persisted desired state exist. `services.fetch` is still absent.
@@ -121,6 +121,22 @@ export default defineContext({
 Do not call `.listen()` inside a context module. The runner owns ports, readiness, and shutdown.
 `create()` must await mandatory preparation. Do not hide incomplete preparation behind a background promise.
 Real adapter-managed listen/stop preserves Elysia lifecycle hooks. The exact API targets a verified Elysia major version.
+
+### 4.1 Bun.serve context ([ADR 0004](../adr/0004-bun-serve-contexts.md))
+
+```ts
+export default defineContext({
+  create: ({ serve, resources }) => serve({
+    routes: { '/api/users/:id': { GET: request => Response.json(resources.get<Db>('db').users.find(request.params.id)) } },
+    fetch: request => new Response('Not found', { status: 404 }),
+  }),
+})
+```
+
+`serve()` takes the `Bun.serve()` options `routes`, `fetch`, `websocket` and `error`; any listener option is a startup error.
+The worker checks every route path and method against `owns` (a bare handler or static Response means all methods), wraps each in the
+internal-credential, drain, probe and metrics guard, and listens on loopback with the runtime limits. `fetch` is the unchecked fallback.
+The call shape keeps Bun's inference of `request.params` and `ws.data`; returning options from a method would lose it.
 
 ## 5. Conditional resource instead of a decorator with side effects
 

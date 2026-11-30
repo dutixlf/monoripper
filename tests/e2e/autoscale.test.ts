@@ -35,7 +35,8 @@ test('synthetic load scales replicas up within max; a quiet window scales back t
     expect(peak).toBe(3)
     loading = false
     await load
-    await until(() => replicas().desiredReplicas === 1 && replicas().readyReplicas === 1, 10_000)
+    // The scale-down operation stays active until the old replicas finish draining.
+    await until(() => replicas().desiredReplicas === 1 && replicas().readyReplicas === 1 && !runtime.status().some(worker => worker.draining), 10_000)
     clearInterval(watch)
     expect(peak).toBe(3)
     const operations = (await client.getStatus()).revision

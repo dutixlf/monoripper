@@ -150,8 +150,8 @@ The prototype does not coordinate cron/jobs. Application code must explicitly de
 | --- | --- | --- |
 | Bun with built-in spawn/build/test/fetch | [OK] selected runtime | Pin the version and verify real processes/builds |
 | Elysia | [OK] user-selected | Pin the major version and verify hooks, plugins, and shutdown |
-| `@grpc/grpc-js` 1.14.6 + proto-loader 0.8.1 | [OK] runtime dependencies | Real protobuf auth/status/scale, crash/replay, and installed package verified |
-| TypeScript compiler API | [OK] import checker candidate | Verify path aliases, re-exports, and dynamic imports |
+| Unary gRPC on `node:http2` + own proto3 codec | [OK] no runtime dependencies | grpc-js 1.14.6 + proto-loader 0.8.1 stay dev-only as the wire reference: codec, status, deadline, limit and TLS interop tested both ways |
+| TypeScript compiler API | [OK] import checker, optional peer for `check`/`pack` | Verify path aliases, re-exports, and dynamic imports |
 | Tar implementation | [OK] own ustar + node:zlib | Deterministic writer; reader rejects links, devices, extensions and unsafe paths before extraction |
 | Storage | Files + JSON snapshot | Verify atomic replacement and recovery after interrupted writes |
 | `embedded-postgres` 18.4.0-beta.17 | [OK] user-selected for tests | PG 18.4, real migrations/CRUD for the full app and tags context verified on Linux x64. Not a production state store |

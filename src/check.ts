@@ -12,9 +12,17 @@ const within = (file: string, root: string) => file === root || (!relative(root,
 
 const loadPackage = createRequire(import.meta.url)
 
+/** TypeScript is an optional peer: only the import check needs it. */
+function loadTypeScript(): typeof import('typescript') {
+  try { loadPackage.resolve('typescript') } catch {
+    throw new MonoripperError('MISSING_DEPENDENCY', 'checkApp needs the typescript package; add it to your dependencies (tested with 5.9.3)')
+  }
+  return loadPackage('typescript')
+}
+
 /** Static import analysis. Never imports or evaluates application modules. */
 export function checkApp(app: AppDefinition, settings: { root?: string } = {}): ImportDiagnostic[] {
-  const ts: typeof import('typescript') = loadPackage('typescript')
+  const ts = loadTypeScript()
   validateApp(app)
   const root = resolve(settings.root ?? process.cwd())
   const diagnostics: ImportDiagnostic[] = []

@@ -2,7 +2,7 @@
 
 Run selected application contexts — plain `Bun.serve()` handlers or Elysia apps — in separate Bun processes through one HTTP gateway.
 
-**Status: prototype `0.1.0-prototype`, not production-ready. Install with `bun add monoripper@prototype`.**
+**Status: prototype `0.2.0-prototype`, not production-ready. Install with `bun add monoripper@prototype`.**
 Selected contexts, background contexts, replicas, resource lifecycles, linting, local config, gRPC scale/status, worker recovery,
 persistent desired state, health/readiness, Prometheus metrics, trusted-proxy client addresses, JSON logs, and relayed WebSockets are implemented,
 as are immutable releases with a private registry, deploy/rollback of selected contexts, node agents on other machines,
@@ -12,7 +12,9 @@ request context with explicit cross-context calls, and bounded autoscaling. See 
 
 Verified environment: Linux, Bun **1.3.13**, optionally Elysia **1.4.30**.
 With Nix, `nix develop` provides the pinned Bun, bun2nix, and Python. The flake pins nixpkgs `nixos-26.05` and fails evaluation if its Bun differs from `.bun-version`.
-`elysia` is an optional exact peer dependency: install it only for Elysia contexts, so the application and the runtime share one Elysia copy.
+The package has no runtime dependencies. Both peers are optional:
+`elysia` is an exact peer dependency: install it only for Elysia contexts, so the application and the runtime share one Elysia copy.
+`typescript` (tested with 5.9.3) is needed only by `check` and `pack`; add it as a devDependency where you build releases.
 Without Elysia, keep `skipLibCheck: true` (the `bun init` default); the SDK declarations reference Elysia's types.
 Install project dependencies with Bun, not npm.
 
@@ -130,6 +132,7 @@ The CLI prints requestId and expectedRevision to stderr before the request. For 
 Repeating the same ID/payload returns the same operation. Changed payloads with the same ID are rejected.
 `operation --id <id> --wait` resumes waiting. Client timeouts do not cancel accepted operations.
 Failed operations produce a nonzero CLI exit. GetStatus/GetOperation and SetContext are defined in `src/control.proto`, also delivered in dist.
+The control API is standard unary gRPC (protobuf over HTTP/2) on Bun's `node:http2`, so any gRPC client can use that file. Messages are limited to 1 MiB; compression is not supported.
 
 SDK: `await connectControl({address, token, project, environment})`, then getStatus/setContext/getOperation/waitOperation, and always close.
 Programmatic Runtime exposes the same methods without network transport. `status()` still returns workers.

@@ -1,5 +1,5 @@
-import * as grpc from '@grpc/grpc-js'
-import { controlService } from './control-protocol'
+import { controlService, type ControlMethodName } from './control-protocol'
+import { connectGrpc } from './grpc'
 import { MonoripperError } from './definitions'
 import type { AutoscalePolicy, ControlStatus, Operation, SetContextRequest } from './control-types'
 
@@ -41,17 +41,10 @@ export function createControlClient(options: ControlClientOptions): ControlClien
   }
   const timeout = options.timeoutMs ?? 5000
   if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 0x7fffffff) throw new MonoripperError('INVALID_CONFIG', 'Invalid control timeout')
-  const credentials = options.tls ? grpc.credentials.createSsl(options.tls.ca ? Buffer.from(options.tls.ca) : null) : grpc.credentials.createInsecure()
-  const client = new grpc.Client(`${address[1]}:${Number(address[2])}`, credentials, { 'grpc.max_receive_message_length': 1024 * 1024,
-    ...(options.tls?.serverName ? { 'grpc.ssl_target_name_override': options.tls.serverName, 'grpc.default_authority': options.tls.serverName } : {}) })
-  const metadata = new grpc.Metadata()
-  metadata.set('authorization', `Bearer ${options.token}`)
+  const client = connectGrpc({ host: address[1]!, port: Number(address[2]), ...(options.tls ? { tls: options.tls } : {}) })
+  const metadata = { authorization: `Bearer ${options.token}` }
   const scope = { project: options.project, environment: options.environment ?? 'development' }
-  function call<T>(method: string, input: object): Promise<T> {
-    const definition = controlService[method]!
-    return new Promise((resolve, reject) => client.makeUnaryRequest(definition.path, definition.requestSerialize, definition.responseDeserialize,
-      input, metadata, { deadline: Date.now() + timeout }, (error, value) => error ? reject(error) : resolve(value as T)))
-  }
+  const call = async <T>(method: ControlMethodName, input: object) => await client.call(controlService[method], input, metadata, timeout) as T
   return {
     getStatus: async () => { const status = statusOf(await call<ControlStatus>('GetStatus', scope)); if (!status.nodes) delete status.nodes; return status },
     async setContext(input) {

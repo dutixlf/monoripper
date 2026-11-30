@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connectControl, monoripper } from '../../src/index'
-import { controlService } from '../../src/control-protocol'
+import { referenceControlService } from '../helpers/grpc-reference'
 import { app, root } from '../helpers/control'
 
 const tokenName = 'MONORIPPER_TEST_CONTROL_TOKEN'
@@ -53,7 +53,7 @@ test('protobuf gRPC authorizes, scales, replays, disables and exposes no admin c
     const wire = new grpc.Client(runtime.controlAddress!, grpc.credentials.createInsecure())
     const metadata = new grpc.Metadata(); metadata.set('authorization', `Bearer ${token}`)
     try {
-      const method = controlService.SetContext!
+      const method = referenceControlService.SetContext!
       const malformed = new Promise((resolve, reject) => wire.makeUnaryRequest(method.path, method.requestSerialize, method.responseDeserialize,
         { project: app.project, environment: 'development', requestId: 'missing-revision', context: 'api', replicas: 0 }, metadata,
         (error, value) => error ? reject(error) : resolve(value)))

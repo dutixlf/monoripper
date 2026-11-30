@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -8,6 +8,7 @@ async function run(args: string[], cwd: string) {
   if (await child.exited !== 0) throw new Error(`Command failed: ${args.slice(0, 3).join(' ')}`)
 }
 const temp = await mkdtemp(join(tmpdir(), 'monoripper-package-'))
+let lean: string | undefined
 try {
   await run([process.execPath, 'run', 'build'], project)
   await run([process.execPath, 'pm', 'pack', '--ignore-scripts', '--filename', join(temp, 'monoripper.tgz')], project)
@@ -17,7 +18,7 @@ try {
   const rootFiles = ['package/package.json', 'package/README.md', 'package/CHANGELOG.md', 'package/LICENSE']
   if (files.some(file => !rootFiles.includes(file) && !file.startsWith('package/dist/'))) throw new Error('Unexpected source/fixture/config file in package')
   if (!files.includes('package/LICENSE')) throw new Error('MIT license missing from package')
-  await writeFile(join(temp, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: './monoripper.tgz', elysia: '1.4.30' } }))
+  await writeFile(join(temp, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: './monoripper.tgz', elysia: '1.4.30', typescript: '5.9.3' } }))
   await run([process.execPath, 'install', '--ignore-scripts'], temp)
   if (await Bun.file(join(temp, 'node_modules/embedded-postgres/package.json')).exists()) throw new Error('Test database leaked into consumer runtime dependencies')
   await writeFile(join(temp, 'context.ts'), `
@@ -65,11 +66,13 @@ console.log('PASS: installed package packs a release and serves it without the s
   await run([join(temp, 'node_modules/.bin/monoripper'), '--help'], temp)
 
   // Elysia is an optional peer: a consumer that only uses serve() installs and runs without it.
-  const lean = join(temp, 'lean')
-  await mkdir(lean)
-  await writeFile(join(lean, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: '../monoripper.tgz' } }))
+  // Outside temp, so packages installed by the consumer above cannot resolve from a parent node_modules.
+  lean = await mkdtemp(join(tmpdir(), 'monoripper-lean-'))
+  await writeFile(join(lean, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: join(temp, 'monoripper.tgz') } }))
   await run([process.execPath, 'install', '--ignore-scripts'], lean)
-  if (await Bun.file(join(lean, 'node_modules/elysia/package.json')).exists()) throw new Error('Optional Elysia peer was installed')
+  // The published package has no runtime dependencies; optional peers (elysia, typescript) stay out unless the consumer adds them.
+  const installed = (await readdir(join(lean, 'node_modules'))).filter(name => !name.startsWith('.'))
+  if (installed.join() !== 'monoripper') throw new Error(`Consumer without peers installed more than monoripper: ${installed.join(', ')}`)
   await writeFile(join(lean, 'context.ts'), `
 import {defineContext} from 'monoripper'
 export default defineContext({create:({serve})=>serve({routes:{'/status':{GET:()=>Response.json({pid:process.pid})}}})})
@@ -79,15 +82,28 @@ export default defineApp({project:'lean',contexts:{api:{entry:'./context.ts',own
 `)
   await writeFile(join(lean, 'smoke.ts'), `
 import {strict as assert} from 'node:assert'
-import {rm} from 'node:fs/promises'
-import {monoripper,pack} from 'monoripper'
+import {checkApp,monoripper,pack} from 'monoripper'
 import app from './app.ts'
+assert.throws(()=>checkApp(app,{root:import.meta.dir}),{code:'MISSING_DEPENDENCY'})
+await assert.rejects(pack({app:'./app.ts',out:'./release.tar.gz'}),{code:'MISSING_DEPENDENCY'})
 const source=await monoripper.serve({app,root:import.meta.dir,initial:{api:{replicas:1}},http:{port:0},dataDir:'./state'})
 try {
  const response=await fetch(new URL('/status',source.url))
  assert.equal(response.status,200)
  assert.notEqual((await response.json()).pid,process.pid)
 } finally {await source.stop()}
+console.log('PASS: a consumer without peers serves a Bun.serve context; check and pack ask for typescript')
+`)
+  await run([process.execPath, 'smoke.ts'], lean)
+  // Building releases is a development task: adding typescript as a devDependency enables check and pack.
+  await writeFile(join(lean, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: join(temp, 'monoripper.tgz') }, devDependencies: { typescript: '5.9.3' } }))
+  await run([process.execPath, 'install', '--ignore-scripts'], lean)
+  await writeFile(join(lean, 'release-smoke.ts'), `
+import {strict as assert} from 'node:assert'
+import {rm} from 'node:fs/promises'
+import {checkApp,monoripper,pack} from 'monoripper'
+import app from './app.ts'
+assert.deepEqual(checkApp(app,{root:import.meta.dir}),[])
 const built=await pack({app:'./app.ts',out:'./release.tar.gz'})
 await rm('./context.ts')
 const runtime=await monoripper.serve({release:'./release.tar.gz',root:import.meta.dir,initial:{api:{replicas:1}},http:{port:0},dataDir:'./release-state'})
@@ -95,7 +111,10 @@ try {
  assert.equal((await fetch(new URL('/status',runtime.url))).status,200)
  assert.equal(runtime.getStatus().contexts[0].release,built.digest)
 } finally {await runtime.stop()}
-console.log('PASS: a consumer without Elysia serves a Bun.serve context from source and from a release')
+console.log('PASS: a consumer without Elysia packs a Bun.serve context with typescript and serves the release')
 `)
-  await run([process.execPath, 'smoke.ts'], lean)
-} finally { await rm(temp, { recursive: true, force: true }) }
+  await run([process.execPath, 'release-smoke.ts'], lean)
+} finally {
+  await rm(temp, { recursive: true, force: true })
+  if (lean) await rm(lean, { recursive: true, force: true })
+}

@@ -1,6 +1,6 @@
 # Releases, registry, updates, and CI/CD
 
-Status: implemented as specified in e02 (see [README](../../README.md#releases-and-deployment)); pseudocode kept as design rationale. Purpose: define code delivery without Git in the runtime or production builds.
+Status: implemented as specified in e02 (see [README](../../README.md)); pseudocode kept as design rationale. Purpose: define code delivery without Git in the runtime or production builds.
 Basis: [architecture](../tech-architecture/tech-stack.md), [control](runtime.md).
 
 ## 1. Release format

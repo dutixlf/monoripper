@@ -23,7 +23,7 @@ Purpose: check trust boundaries before a green checkpoint. No independent review
 3. A SIGKILLed parent cannot enforce a child cleanup deadline.
    The worker has its own bounded disconnect timeout. Crash/replay tests verify that the old PID disappears.
 4. CLI retries without the original expectedRevision could change the request payload.
-   The CLI prints requestId and the original revision before sending. The README requires both on retries.
+   The CLI prints requestId and the original revision before sending. The control guide (`docs/control.md`) requires both on retries.
 5. URL-based authority validation lost explicit port 80 and accepted query suffixes.
    Replaced with exact loopback host:port grammar. Regression checks port 80 and rejects query suffixes.
 

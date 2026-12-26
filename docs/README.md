@@ -1,0 +1,47 @@
+# Monoripper documentation
+
+These pages describe `0.2.0-prototype`. Older versions are in the [changelog](../CHANGELOG.md).
+
+## Start here
+
+1. [Getting started](getting-started.md): an app with two contexts, from install to recovery after a crash
+2. [Concepts](concepts.md): the parts, the path of a request, what happens on failure
+3. [Limitations](limitations.md): read this before you plan anything around Monoripper
+
+## Guides
+
+- [Contexts](contexts.md): routes, resources, background jobs, calls between contexts, the import check
+- [WebSockets and streaming](websocket.md)
+- [Control and state](control.md): scaling, retries, persistence, recovery
+- [Releases](releases.md): pack, publish, deploy, roll back
+- [Cluster and autoscaling](cluster.md)
+- [Operations](operations.md): probes, metrics, logs, proxies, containers
+
+## Reference
+
+- [Configuration](configuration.md): every option of the runtime, registry and node configs
+- [CLI](cli.md): every command and flag
+- [SDK](sdk.md): everything exported from `monoripper`
+- [Error codes](errors.md)
+
+## I want to
+
+| Task | Page |
+| --- | --- |
+| move an existing Elysia router into a context | [Contexts](contexts.md#elysia) |
+| share a database pool inside a context | [Resources](contexts.md#resources) |
+| run a cron job once | [Background contexts](contexts.md#background-contexts) |
+| call one context from another | [Calls between contexts](contexts.md#calls-between-contexts) |
+| get the real client IP behind a proxy | [Client addresses](operations.md#client-addresses-behind-a-proxy) |
+| change the replica count without a restart | [Scaling](control.md#scale-a-context) |
+| retry a CI deploy safely | [Safe retries](control.md#safe-retries) |
+| ship one context and leave the rest alone | [Deploy](releases.md#deploy) |
+| undo a deploy | [Roll back](releases.md#roll-back) |
+| add a machine | [Cluster](cluster.md#add-a-node) |
+| scale with load | [Autoscaling](cluster.md#autoscaling) |
+| set up liveness and readiness probes | [Probes](operations.md#probes) |
+| find out what an error means | [Error codes](errors.md) |
+
+## Project
+
+[Development](development.md) · [Design and decisions](../specs/README.md) · [Roadmap](../specs/ROADMAP.md) · [Security review](../specs/security/REVIEW.md) · [Issues](https://github.com/dutixlf/monoripper/issues)

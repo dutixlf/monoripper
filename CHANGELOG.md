@@ -40,6 +40,7 @@
 - A stopping agent leaves the cluster before it drains, and a hung registry or a slow remote start no longer blocks shutdown.
 - The agent limits the time to response headers only and no longer cuts established streams or requests that are silent for longer than a minute.
 - WebSockets of a node that went silent, or of a remote replica that died, no longer keep their `maxConnections` slots while the client is stalled.
+- A remote start that takes longer than 60 s, for example because of a slow release download, is no longer cut and reported as `NODE_UNREACHABLE`.
 - `services.fetch` across nodes keeps `content-encoding` and the body consistent; compressed responses failed to decode.
 - Heartbeats, assignments and stop requests are validated and limited to 1 MiB. A malformed heartbeat could break placement for all contexts.
 

@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { startNode, type NodeAgent, type NodeConfig } from '../../src/node-agent'
 import { ReleaseCache } from '../../src/release-cache'
 import type { Heartbeat } from '../../src/cluster'
+import { postJson } from '../../src/cluster-request'
+import { clientIdleSeconds } from '../../src/proxy'
 import { assignment, ca, serverTls } from '../helpers/cluster'
 import { buildRelease, caFile, tls, token } from '../helpers/releases'
 import { processStart, sameProcessAlive, until } from '../helpers/control'
@@ -134,17 +136,23 @@ test('the deadline bounds the time to response headers, not an established strea
   expect(await stream.text()).toBe('first;last')
 }, 20_000)
 
-test('silent requests and streams outlive the idle limit of the agent listener', async () => {
-  const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, async fetch() { await Bun.sleep(14_000); return Response.json({ error: 'RELEASE_NOT_FOUND' }, { status: 404 }) } })
+test('silent starts, requests and streams outlive the idle limit of the agent listeners', async () => {
+  const silence = (clientIdleSeconds + 6) * 1000 // Bun checks its idle timers every 4 s.
+  // Sends a byte now and then, because a download without any data is given up after 30 s.
+  const registry = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, fetch: () => new Response(new ReadableStream({ async start(stream) {
+    for (let part = 0; part < 3; part++) { stream.enqueue(new Uint8Array(1)); await Bun.sleep(silence / 3) }
+    stream.close()
+  } })) })
   cleanup.push(() => registry.stop(true))
-  const node = await agent(controller({ services: async () => { await Bun.sleep(14_000); return new Response('late') } }).url, { registry: { url: registry.url.href, tokenEnv: registryEnv } })
+  const node = await agent(controller({ services: async () => { await Bun.sleep(silence); return new Response('late') } }).url, { registry: { url: registry.url.href, tokenEnv: registryEnv } })
   const { id } = await assign(node)
-  const slowStart = assign(node, crypto.randomUUID(), { release: `sha256:${'c'.repeat(64)}` })
-  const headers = { 'x-monoripper-deadline-ms': '30000' }
+  // As the controller sends it: on a connection of its own. Bun times a reused one differently.
+  const slowStart = postJson(new URL('/v1/workers', node.url), { id: crypto.randomUUID(), context: 'api', release: `sha256:${'c'.repeat(64)}`, project: 'shop', settings: assignment }, { ca, token: secret, timeoutMs: 60_000 })
+  const headers = { 'x-monoripper-deadline-ms': '60000' }
   const read = async (path: string) => (await through(node, id, path, { headers })).text()
-  expect(await Promise.all([read('/api/slow?ms=14000'), read('/api/stream?ms=14000'), read('/api/call?path=slow')])).toEqual(['slow', 'first;last', 'late'])
-  expect(await slowStart).toMatchObject({ status: 503, body: { error: 'RELEASE_NOT_FOUND' } })
-}, 40_000)
+  expect(await Promise.all([read(`/api/slow?ms=${silence}`), read(`/api/stream?ms=${silence}`), read('/api/call?path=slow')])).toEqual(['slow', 'first;last', 'late'])
+  expect(await slowStart).toMatchObject({ status: 500, body: { error: 'DIGEST_MISMATCH' } })
+}, 60_000)
 
 test('a client that leaves is reported to the worker', async () => {
   const node = await agent(controller().url)

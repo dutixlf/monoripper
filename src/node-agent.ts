@@ -10,7 +10,7 @@ import { validDigest } from './archive'
 import { registryBase, validToken } from './registry-client'
 import { bypassProxyForLoopback } from './loopback'
 import { publicError, stripHopByHop } from './http'
-import { proxy as relayRequest } from './proxy'
+import { clientIdleSeconds, proxy as relayRequest } from './proxy'
 import { startWorker, websocketLimits, type ManagedWorker } from './process-worker'
 import { connectWebSocket, type WebSocketRelay } from './websocket'
 import type { AssignmentSettings, Heartbeat } from './cluster'
@@ -156,7 +156,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   // Loopback listener for services.fetch from this node's workers, relayed to the controller with the caller's identity.
   const controllerUrl = new URL(config.controller.url)
   const controllerPeer = { endpoint: { hostname: controllerUrl.hostname.replace(/^\[(.*)\]$/, '$1'), port: Number(controllerUrl.port || 443), tls: { ca: controllerCa, rejectUnauthorized: true as const }, headers: {} }, inFlight: 0, streams: new Set<never>() }
-  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 30, development: false, maxRequestBodySize: maxProxiedBytes, async fetch(request, server) {
+  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: clientIdleSeconds, development: false, maxRequestBodySize: maxProxiedBytes, async fetch(request, server) {
     const supplied = request.headers.get('x-monoripper-services-token') ?? ''
     const caller = supplied ? [...workers.entries()].find(([, item]) => sameSecret(supplied, item.worker.servicesToken) && !item.worker.exited) : undefined
     if (!caller) return publicError(401, 'UNAUTHENTICATED')
@@ -260,7 +260,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   }
 
   const server = Bun.serve<WebSocketRelay>({
-    hostname: config.listen.host ?? '127.0.0.1', port: config.listen.port ?? 0, idleTimeout: 60, development: false, maxRequestBodySize: maxProxiedBytes,
+    hostname: config.listen.host ?? '127.0.0.1', port: config.listen.port ?? 0, idleTimeout: clientIdleSeconds, development: false, maxRequestBodySize: maxProxiedBytes,
     tls: { cert: readFileSync(config.listen.tls.certFile, 'utf8'), key: readFileSync(config.listen.tls.keyFile, 'utf8') },
     websocket: {
       maxPayloadLength: Math.min(limits.maxMessageBytes * 2, 0x7fffffff), idleTimeout: limits.idleTimeoutSeconds, sendPings: true, perMessageDeflate: false,
@@ -270,7 +270,6 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
     },
     async fetch(request, gateway) {
       if (!authorized(request)) return publicError(401, 'UNAUTHENTICATED')
-      gateway.timeout(request, 0) // Starts, drains and streams may stay silent for long; each has its own limit.
       const target = request.headers.get('x-monoripper-worker')
       if (target !== null) {
         const assigned = workers.get(target)
@@ -281,14 +280,18 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
         return Response.json([...workers.entries()].map(([id, item]) => ({ id, context: item.context, release: item.release, pid: item.worker.pid, ready: !item.worker.exited })))
       }
       if (request.method !== 'POST') return publicError(405, 'METHOD_NOT_ALLOWED')
-      if (path === '/v1/workers') return start(request)
-      const match = /^\/v1\/workers\/([a-f0-9-]{36})\/(stop|kill)$/.exec(path)
-      if (!match) return publicError(404, 'NOT_FOUND')
-      const body = await readControlBody(request)
-      if ('status' in body) return publicError(body.status, 'INVALID_STOP')
-      const { timeoutMs } = body.value
-      if (timeoutMs !== undefined && !integer(timeoutMs, 1)) return publicError(400, 'INVALID_STOP')
-      return stopWorker(match[1]!, timeoutMs as number | undefined, match[2] === 'kill')
+      // A start may download a release first, and a stop waits for a drain. The controller bounds both.
+      gateway.timeout(request, 0)
+      try {
+        if (path === '/v1/workers') return await start(request)
+        const match = /^\/v1\/workers\/([a-f0-9-]{36})\/(stop|kill)$/.exec(path)
+        if (!match) return publicError(404, 'NOT_FOUND')
+        const body = await readControlBody(request)
+        if ('status' in body) return publicError(body.status, 'INVALID_STOP')
+        const { timeoutMs } = body.value
+        if (timeoutMs !== undefined && !integer(timeoutMs, 1)) return publicError(400, 'INVALID_STOP')
+        return await stopWorker(match[1]!, timeoutMs as number | undefined, match[2] === 'kill')
+      } finally { gateway.timeout(request, clientIdleSeconds) }
     },
     error() { return publicError(500, 'INTERNAL_ERROR') },
   })

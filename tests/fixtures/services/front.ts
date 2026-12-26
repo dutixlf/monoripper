@@ -30,6 +30,8 @@ export default defineContext({
     .ws('/front/socket', { async message(ws: { data: object; send(text: string): unknown }) {
       ws.send(await services.fetch('/back/echo', { request: (ws.data as { request: Request }).request }).then(response => String(response.status), error => error.name))
     } })
+    .get('/front/large-claims', ({ request }) => services.fetch('/back/echo', { request, claims: { sub: 'я'.repeat(256), a: 'я'.repeat(256), b: 'я'.repeat(256) } })
+      .then(response => response.json(), error => ({ code: error.code })))
     .get('/front/missing', async () => (await services.fetch('/nobody/home')).status)
     .get('/front/forge', async () => (await fetch(new URL('/back/echo', process.env.MONORIPPER_SERVICES_URL), { headers: { 'x-monoripper-services-token': 'guess' } })).status),
 })

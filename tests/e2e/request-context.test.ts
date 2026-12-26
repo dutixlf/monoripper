@@ -64,3 +64,10 @@ test('the deadline ends with the response headers: streams and WebSockets keep c
     expect(await result()).toBe('TimeoutError') // The gateway has answered 504: nobody waits for this call.
   } finally { await runtime.stop() }
 })
+
+test('claims that do not fit the header are refused, not dropped', async () => {
+  const runtime = await monoripper.serve({ app, root, initial: { front: { replicas: 1 }, back: { replicas: 1 } }, http: { port: 0 }, services: { claims: ['sub'] } })
+  try {
+    expect(await fetch(new URL('/front/large-claims', runtime.url)).then(r => r.json())).toEqual({ code: 'INVALID_ARGUMENT' })
+  } finally { await runtime.stop() }
+})

@@ -87,7 +87,7 @@
 - Completed HTTP requests and streams no longer leave abort listeners on the client signal.
 - A traceparent with version ff or an all-zero parent ID starts a fresh trace.
 - The gateway removes all X-Forwarded-* headers from untrusted peers, including X-Forwarded-Server and X-Forwarded-SSL.
-- services.fetch passes Unicode claim values instead of failing before dispatch.
+- services.fetch passes Unicode claim values instead of failing before dispatch. Claims over the 4096 byte header limit fail with `INVALID_ARGUMENT` instead of being dropped.
 - Repeated requestContext reads now return the same deadline. Time in the calling handler reduces the budget sent by services.fetch. Open response streams and WebSocket handlers can still call after that deadline.
 - HTTP/1.0 without Host and valid zero-padded ports work. Invalid IPv6 hosts and out-of-range ports get 400 instead of 500.
 - Response headers keep their original bytes. Some UTF-8 sequences caused 502 or lost their last byte.

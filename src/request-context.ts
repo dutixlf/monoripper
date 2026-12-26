@@ -20,12 +20,13 @@ export function traceFrom(headers: Headers): string {
   return match && !/^0+$/.test(match[1]!) ? match[1]! : newTraceId()
 }
 
+const maxClaimsHeader = 4096
 /** JSON escapes keep the internal header ASCII even for non-Latin claim values. */
 export const claimsHeader = (claims: Record<string, string>) => JSON.stringify(claims).replace(/[\x7f-\uffff]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
 
 /** Parses the claim header; anything malformed yields no claims rather than partial trust. */
 export function parseClaims(value: string | null, allowed?: readonly string[]): Record<string, string> {
-  if (!value || value.length > 4096) return {}
+  if (!value || value.length > maxClaimsHeader) return {}
   try {
     const parsed = JSON.parse(value) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -76,7 +77,9 @@ export const services: Services = {
       for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('x-monoripper-')) headers.delete(name)
       headers.set('x-monoripper-services-token', token)
       if (claims) {
-        headers.set('x-monoripper-claims', claimsHeader(claims))
+        const value = claimsHeader(claims)
+        if (value.length > maxClaimsHeader) throw new MonoripperError('INVALID_ARGUMENT', `services.fetch claims exceed ${maxClaimsHeader} bytes as ASCII JSON`)
+        headers.set('x-monoripper-claims', value)
       }
       const late = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined

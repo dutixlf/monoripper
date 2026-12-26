@@ -159,6 +159,7 @@ Revisions are uint32. At the limit, changes return `CAPACITY_EXCEEDED` and repli
 
 Operations of one context run one at a time. Different contexts deploy, drain, scale and recover independently.
 An operation interrupted by a controller crash is applied again at the next start. If the controller stops during three such replays in a row, the next start fails the operation with `REPLAY_LIMIT` and rolls it back like any other failed operation.
+If another context has already taken the previous release's routes after a switch, the failed replay keeps the switched release and reports why it could not roll back.
 
 Crashed replicas are replaced automatically. Defaults: `recovery: { maxRestarts: 3, backoffMs: 100, maxBackoffMs: 30000, resetAfterMs: 60000 }`, counted per context:
 

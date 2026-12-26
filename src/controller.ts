@@ -426,8 +426,21 @@ export class Controller {
       if (switched || storageFailed(error) || this.closing) throw error
       const failure = { code: codeOf(error, 'APPLY_FAILED'), message: 'Context did not complete the requested lifecycle change' }
       const restored = release !== undefined && release !== operation.previousRelease ? operation.previousRelease : undefined
+      // After a persisted switch another context could already own the old routes. Check before committing a rollback.
+      let rollback: Route | undefined
+      if (restored && this.routing.get(context)?.release !== restored) {
+        const owns = await this.ownership(context, restored)
+        try {
+          this.assertRoutable(context, owns)
+          rollback = { owns, release: restored }
+        } catch (error) {
+          if (codeOf(error, '') !== 'OWNERSHIP_CONFLICT') throw error
+          failure.message += '; kept the switched release because another context owns its previous routes'
+        }
+      }
       await this.finish(id, (op, next) => {
         op.phase = 'failed'; op.error = failure
+        if (restored && this.routing.get(context)?.release !== restored && !rollback) return
         if (release !== undefined && release !== op.previousRelease) {
           // Nothing switched: the previous release and count keep serving. A new context disappears again.
           if (restored) { next.desired[context] = op.previousReplicas; next.releases[context] = restored; next.serving[context] = restored }
@@ -437,12 +450,7 @@ export class Controller {
       })
       this.errors.set(context, failure)
       if (operation.origin === 'autoscaler') this.autoscaler.failed(context)
-      // Only after a crash that followed the switch: the stored route is the new release's, but the old one starts again.
-      if (restored && this.routing.get(context)?.release !== restored) {
-        const owns = await this.ownership(context, restored)
-        this.assertRoutable(context, owns)
-        this.routing.set(context, { owns, release: restored })
-      }
+      if (rollback) this.routing.set(context, rollback)
     }
   }
   /** Ends an operation and moves it behind the ones that finished earlier; retention drops the first ones. */

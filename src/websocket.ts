@@ -259,6 +259,7 @@ export class WebSocketRelay {
   private reason?: CloseReason
   private timer?: ReturnType<typeof setTimeout>
   private keepalive?: ReturnType<typeof setInterval>
+  private exitTimer?: ReturnType<typeof setTimeout>
   private lastHeard = performance.now()
 
   constructor(private socket: UpstreamSocket, private limits: RelayLimits, initial: Uint8Array) {
@@ -328,6 +329,9 @@ export class WebSocketRelay {
     })
   }
 
+  /** A paused socket does not report that the peer is gone. Leave a moment to deliver what had arrived, then give up. */
+  replicaExited(): void { if (!this.finished) this.exitTimer ??= setTimeout(() => { this.lost(); this.abort() }, this.limits.closeTimeoutMs) }
+
   private guard(action: () => void, evenFinished = false): void {
     if (this.finished && !evenFinished) return
     try { action() } catch { this.crash() }
@@ -343,6 +347,7 @@ export class WebSocketRelay {
     this.finished = true
     clearTimeout(this.timer)
     clearInterval(this.keepalive)
+    clearTimeout(this.exitTimer)
     try { this.onDone(this.reason ?? 'internal_error') } catch { /* bookkeeping must not escape */ }
   }
   private overflow() {

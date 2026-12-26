@@ -399,3 +399,20 @@ test('review: a replica that closed a socket itself still stops cleanly while an
     expect(performance.now() - started).toBeLessThan(2500)
   } finally { if (!stopped) await local.stop().catch(() => {}) }
 })
+
+test('a replica that dies while its client is stalled frees the connection slot', async () => {
+  const local = await start({ admin: { port: 0 }, lifecycle: { shutdownTimeoutMs: 4000 }, http: { port: 0, websocket: { maxMessageBytes: 64 * 1024, maxBufferedBytes: 32 * 1024 * 1024 } } })
+  try {
+    const client = await rawClient(local, '/live/echo')
+    client.send(clientFrame(1, new TextEncoder().encode('flood:200:60000')))
+    client.pause()
+    await Bun.sleep(300) // Let the relay hit client backpressure and pause the replica.
+    process.kill(local.status()[0]!.pid, 'SIGKILL')
+    const open = async () => /monoripper_websocket_connections\{context="live"\} (\d+)/.exec(await fetch(new URL('/-/metrics', local.adminUrl!)).then(r => r.text()))![1]
+    const closed = async () => (await fetch(new URL('/-/metrics', local.adminUrl!)).then(r => r.text())).includes('monoripper_websocket_closed_total{context="live",reason="upstream_lost"} 1')
+    const deadline = performance.now() + 4000
+    while (!await closed() && performance.now() < deadline) await Bun.sleep(20)
+    expect([await closed(), await open()]).toEqual([true, '0'])
+    client.end()
+  } finally { await local.stop() }
+}, 15_000)

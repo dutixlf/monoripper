@@ -23,7 +23,7 @@ export interface ManagedWorker {
   servicesToken: string
   exited: boolean; draining: boolean; published: boolean; inFlight: number
   /** Relayed WebSockets; drain asks each to close with 1001 and waits until the set is empty. */
-  sockets: Set<{ goAway(): void }>
+  sockets: Set<{ goAway(): void; replicaExited(): void }>
   /** Response bodies still being relayed; drain ends those that outlast its grace period. */
   streams: Set<OpenStream>
   stop(timeoutMs?: number): Promise<void>
@@ -88,6 +88,7 @@ export async function startWorker(context: string, source: WorkerSource, options
     stop, async kill() { if (!worker.exited) child.kill('SIGKILL'); await exit } }
   const exit = child.exited.then(code => {
     worker.exited = true
+    for (const socket of worker.sockets) socket.replicaExited()
     logEvent(format, worker.published && !worker.draining ? 'error' : 'info', { event: 'worker_exited', context, worker: child.pid, exitCode: code })
     readyReject(new MonoripperError('CONTEXT_START_FAILED', `${context} exited (${code})${failMessage ? ': ' + failMessage : ''}`))
     onExit(worker)

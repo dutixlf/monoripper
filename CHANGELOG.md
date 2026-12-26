@@ -25,6 +25,22 @@
   response 10 seconds each. At the connection limit, unauthorized connections are closed first.
 - The control client opens a new connection after a call got no answer before its deadline, so a dead connection no longer fails every later call.
   It repeats a call once when the server refused it unprocessed, and `close()` lets calls in flight finish on every supported Bun version.
+- **Breaking:** the CLI exits with 2 for an invalid command, options or configuration and with 3 when `--wait` ends before the operation does; both were 1.
+  Options are validated before any connection. A wait that ends early still prints the operation and the command that resumes it.
+- **Breaking:** `monoripper check` prints `{"status","diagnostics"}` on stdout; its text output is on stderr.
+- **Breaking:** cached releases need an integrity record. The first start after the upgrade needs the registry or the bootstrap archive once.
+- The release cache of runtimes and node agents is bounded: unused releases beyond the 5 most recently used are deleted, with leftovers of interrupted extractions.
+- A truncated, modified or incomplete cached release is downloaded again instead of failing every start.
+- `monoripper releases` and `monoripper unpublish` list and delete published releases (`GET .../releases`, `DELETE .../releases/{digest}`).
+  Publishing a digest again repairs a damaged stored copy.
+- Downloads fail with `REGISTRY_TIMEOUT` after 30 s without data, and shutdown cancels them.
+- `HTTP_PROXY` no longer receives loopback traffic. With it set, `serve` could not start, and internal credentials went to the proxy. The runtime adds loopback to `NO_PROXY`.
+- `pack` no longer writes the builder's absolute paths (`__dirname`, `__filename`, `require.resolve`) or `NODE_ENV` into releases, so digests match across machines.
+- The import check follows `module.require`, `import.meta.require`, JavaScript behind `.d.ts` files and nested `tsconfig.json` files, and accepts assets behind aliases and in packages.
+- An interrupted `pack` removes its temporary files; `pack()` accepts a `signal`.
+- Archives with content after the end marker are rejected.
+- Published type declarations work with `moduleResolution: NodeNext`.
+- `monoripper --version` and `monoripper <command> --help`.
 
 ## 0.2.0-prototype
 

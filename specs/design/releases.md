@@ -82,6 +82,8 @@ HTTP API in a separate mode of the same npm package:
 PUT /v1/projects/{project}/releases/{digest}/blob    # upload, write credential
 GET /v1/projects/{project}/releases/{digest}/blob    # download, read credential
 GET /v1/projects/{project}/releases/{digest}         # validated metadata
+GET /v1/projects/{project}/releases                  # list, read credential
+DELETE /v1/projects/{project}/releases/{digest}      # explicit deletion, write credential
 GET /healthz
 ```
 
@@ -108,7 +110,7 @@ Prevent traversal through project/digest. Limit compressed and extracted sizes, 
 Reject absolute paths, `..`, symlinks/hardlinks, device files, and duplicate archive paths.
 Downloads also require read authorization. Extract metadata from the verified archive rather than publishing an independently replaceable version.
 The first registry has no search, semver resolver, mutable tags, dependency graph, or distributed storage.
-The prototype does not automate release deletion. Future GC must account for serving/desired/last-good references across all environments.
+The registry does not delete releases by itself: it cannot see serving/desired/last-good references across environments. An operator lists and deletes them (`releases`, `unpublish`).
 
 ## 4. Node preparation
 

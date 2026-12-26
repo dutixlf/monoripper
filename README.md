@@ -131,7 +131,8 @@ bun src/cli.ts scale --controller 127.0.0.1:50051 --project example --context us
 The CLI prints requestId and expectedRevision to stderr before the request. For safe retries, repeat `--request-id` with its original `--expected-revision`.
 Repeating the same ID/payload returns the same operation. Changed payloads with the same ID are rejected.
 `operation --id <id> --wait` resumes waiting. Client timeouts do not cancel accepted operations.
-Failed operations produce a nonzero CLI exit. GetStatus/GetOperation and SetContext are defined in `src/control.proto`, also delivered in dist.
+CLI results are JSON on stdout; diagnostics go to stderr. Exit codes: 0 success, 1 failure (including a failed operation), 2 invalid command, options or configuration,
+3 accepted but unfinished: `--wait` timed out or lost the controller, and stderr has the command that resumes waiting. `monoripper <command> --help` lists the options. GetStatus/GetOperation and SetContext are defined in `src/control.proto`, also delivered in dist.
 The control API is standard unary gRPC (protobuf over HTTP/2) on Bun's `node:http2`, so any gRPC client can use that file. Messages are limited to 1 MiB; compression is not supported.
 The listener reads the credential before the request body, allows 128 connections with 100 concurrent calls each, and closes connections without an authorized call after 10 seconds.
 Idle connections close after 5 minutes; standard gRPC clients reconnect on the next call. A request must arrive, and its response must be read, within 10 seconds each.
@@ -191,6 +192,7 @@ For a lifecycle example, see `tests/fixtures/local/resource.ts`.
 Shared modules do not import contexts. Contexts do not import each other.
 For context directories, the entry directory defines the boundary. When entry files share a directory, the default boundary is the entry itself.
 For explicit boundaries, set `context.root` and keep each context implementation in a separate directory.
+Every module resolves with its nearest `tsconfig.json`, as in Bun, unless `app.tsconfig` names one for all.
 Computed dynamic imports are rejected. External npm dependencies are not analyzed as application code.
 The check is not a sandbox or a replacement for typecheck. Programmatic `serve` does not run it automatically. Include `check` in CI.
 
@@ -330,13 +332,21 @@ monoripper operation --controller ... --project shop --id <operationId> --wait  
 
 - **pack** bundles every context and resource entry with shared chunks and npm dependencies into a deterministic ustar+gzip archive:
   `manifest.json`, `entries/`, `chunks/`, `assets/` (files imported with `with { type: 'file' }`). `elysia` and `monoripper` stay external
-  and resolve to the runtime's copies. Other unresolved imports and native addons are rejected. `.env` files and environment values are never inlined.
-  The digest does not depend on where the checkout lives. The manifest pins Bun, the release ABI, platform and architecture, plus Elysia when the code imports it; runtimes refuse mismatches.
+  and resolve to the runtime's copies. Other unresolved imports and native addons are rejected. `.env` files and environment values, `NODE_ENV` included, are never inlined.
+  The digest does not depend on where the checkout lives or on the builder's environment. JSX uses the production runtime. `__dirname` and `__filename` name the extracted file.
+  Files named only by `new Worker(new URL(...))`, `createRequire()`, `import.meta.require()` or `require.resolve()` are not bundled. The manifest pins Bun, the release ABI, platform and architecture, plus Elysia when the code imports it; runtimes refuse mismatches.
 - **registry** (`monoripper registry --config`, [example](examples/releases/registry.config.ts)) stores releases per project with separate
   read (runtime) and write (CI) credentials. Uploads must match their digest and be a valid release of that project; repeats are safe;
-  a full disk returns 507. Without `http.tls` it binds loopback only.
+  a full disk returns 507. Without `http.tls` it binds loopback only. Publishing a digest again repairs a damaged stored copy.
+  The registry never deletes a release by itself, because it cannot know which environments still use it. `monoripper releases --registry <url> --project shop`
+  lists them (read credential); `monoripper unpublish --registry <url> --project shop --release <release.json|sha256:...>` deletes one (write credential).
+  First check `release`, `servingRelease` and `lastGoodRelease` in `status` of every environment: a node without a cached copy cannot start a deleted release.
 - **Release mode**: `defineConfig({ release, registry, initial, ... })` instead of `app`. `release` is an archive, a `release.json`, or `<project>@sha256:<hex>`,
   and applies to new state only. Releases are verified, extracted read-only under `<dataDir>/releases`, and start offline once cached.
+  Every file is checked against its recorded hash when a process first uses a release; a damaged copy is downloaded again.
+  After each deployment and at startup the runtime deletes cached releases, except those that are desired, serving, last-good, part of an active operation or used by a worker,
+  and the 5 most recently used others. Node agents do the same for their workers. An older release is downloaded again when it is deployed.
+  A download fails after 30 s without data or 5 minutes in total.
   Each context runs in `<dataDir>/work/<context>`. Release mode always persists state (default `.monoripper/<project>/<environment>`).
 - **deploy** sends `SetContext` with a digest (and optional `replicas`, default: unchanged). The runtime fetches it from its configured registry,
   checks ownership against every other serving context, starts the new replicas, then switches routing and replicas at once.
@@ -474,7 +484,7 @@ Monoripper never writes access logs or diagnostic messages to the log stream. Th
 
 ## Limitations
 
-Controller and ingress HA, cross-replica WebSocket fan-out, incremental surge rollouts, automatic rollback on error rates and release garbage collection are absent.
+Controller and ingress HA, cross-replica WebSocket fan-out, incremental surge rollouts, automatic rollback on error rates and automatic registry cleanup are absent.
 HTTP streams stay bounded by the request timeout. Persistence saves desired state, not JS heaps or active requests.
 The HTTP port does not provide authentication. Contexts must implement business auth. Public services also need a standard TLS ingress.
 Replicas share container or node limits. Exactly-once guarantees, strict singletons during partitions and isolation of untrusted code are not provided.

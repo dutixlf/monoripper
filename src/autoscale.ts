@@ -78,11 +78,15 @@ export class Autoscaler {
     if (this.running) return
     this.running = true
     try {
-      const now = this.now()
       const policies = this.hooks.policies()
       for (const context of this.samples.keys()) if (!policies[context]) { this.samples.delete(context); this.changed.delete(context); this.held.delete(context) }
-      for (const [context, policy] of Object.entries(policies)) {
+      for (const context of Object.keys(policies)) {
+        // Applying another context awaited storage; the operator may have changed this policy since then.
+        const policy = this.hooks.policies()[context]
+        if (!policy) continue
+        const now = this.now()
         const samples = (this.samples.get(context) ?? []).filter(sample => now - sample.at <= this.settings.downWindowMs)
+        if (samples.length && now - samples.at(-1)!.at > this.settings.intervalMs * 2) samples.length = 0
         samples.push({ at: now, inFlight: this.hooks.inFlight(context) })
         this.samples.set(context, samples)
         if (this.hooks.busy(context) || now < (this.held.get(context) ?? 0)) continue

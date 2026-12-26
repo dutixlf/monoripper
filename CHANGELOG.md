@@ -15,6 +15,7 @@
 - A replica that dies between readiness and the routing switch fails the deployment instead of leaving the context short of replicas. A replica that dies during an operation is replaced afterwards.
 - Recovery keeps the replicas that start when others cannot. A start that cannot fit `capacity.maxReplicas` fails before launching processes.
 - A crash during the first deployment of a new context cannot block the next start. An operation the controller never survives is failed with `REPLAY_LIMIT` after three replays.
+- The autoscaler checks the current policy after awaiting another context and discards stale samples after a sampling gap.
 - The autoscaler waits for `cooldownMs` after a failed change instead of repeating it every interval, and long `downWindowMs` values no longer overflow the stack.
 - **Breaking:** `autoscale` windows that could never collect enough samples are rejected, and programmatic `serve()` rejects `registry`/`cluster` in source mode and an app without `project`, as config files already did.
 - Status, readiness, metrics and autoscaler reads no longer copy the operation history (27 ms to 0.003 ms at 9999 operations). Rejected state files name the reason.

@@ -48,6 +48,31 @@ describe('autoscale decision', () => {
 })
 
 describe('Autoscaler loop with a fake clock', () => {
+  test('a policy disabled while applying another context is not used later in the same round', async () => {
+    const active = { min: 2, max: 3, targetInFlight: 1 }
+    let policies: Record<string, typeof active> = { api: active, web: active }
+    const applied: string[] = []
+    const scaler = new Autoscaler(settings, {
+      policies: () => policies, current: () => 1, inFlight: () => 0, free: () => 10, busy: () => false,
+      apply: async context => { applied.push(context); policies = { api: active } },
+    })
+    await scaler.tick()
+    expect(applied).toEqual(['api'])
+  })
+
+  test('a sampling gap cannot turn a single quiet sample into a downscale', async () => {
+    let now = 0
+    const applied: number[] = []
+    const scaler = new Autoscaler(settings, {
+      policies: () => ({ api: policy }), current: () => 2, inFlight: () => 0, free: () => 10, busy: () => false,
+      apply: async (_, replicas) => { applied.push(replicas) },
+    }, () => now)
+    await scaler.tick()
+    now = settings.downWindowMs
+    await scaler.tick()
+    expect(applied).toEqual([])
+  })
+
   test('is deterministic, skips busy contexts, and survives rejected changes', async () => {
     let now = 0
     let load = 8

@@ -54,6 +54,7 @@
 
 - Repeated uploads check the supplied bytes even for an existing digest, repair mismatched metadata, and no longer race another repair or deletion of that digest.
 
+- Control waits bound each poll by the remaining time. The CLI no longer polls again after a timeout and rejects malformed scope and context names before connecting.
 - **Breaking:** the CLI exits with 2 for an invalid command, options or configuration and with 3 when `--wait` ends before the operation does; both were 1.
   Options are validated before any connection. A wait that ends early still prints the operation and the command that resumes it.
 - **Breaking:** `monoripper check` prints `{"status","diagnostics"}` on stdout; its text output is on stderr.

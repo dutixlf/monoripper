@@ -48,6 +48,9 @@ test('invalid commands and options exit with 2 before any connection, without a 
     [['constructor'], /Unknown command/],
     [['status', '--bogus', ...target()], /--bogus/],
     [['status', '--project', 'x'], /--controller is required/],
+    [['scale', ...target(), '--context', 'invalid.name', '--replicas', '1'], /--context/],
+    [['autoscale', ...target(), '--context', '../api', '--disable'], /--context/],
+    [['status', ...target(), '--environment', ''], /--environment/],
     [['scale', ...target(), '--context', 'api', '--replicas', 'abc'], /--replicas must be an integer from 0 to 64, got "abc"/],
     [['scale', ...target(), '--context', 'api', '--replicas', ''], /--replicas must be an integer/], // Number('') is 0.
     [['scale', ...target(), '--context', 'api', '--replicas', '65'], /--replicas/],
@@ -130,6 +133,23 @@ test('a --wait that times out prints the operation and a resume command that wor
     expect((await cli(['operation', '--id', operation().id, ...address, '--wait'])).code).toBe(1)
   } finally { server.close() }
 }, 20_000)
+
+test('a silent GetOperation cannot outlast --timeout-ms by a full RPC deadline or trigger another poll', async () => {
+  const operation = { id: crypto.randomUUID(), requestId: 'r', context: 'api', replicas: 1, revision: 1, phase: 'accepted', createdAt: 1, updatedAt: 1 }
+  let calls = 0
+  const server = await listenGrpc({ host: '127.0.0.1', port: 0, methods: [
+    [controlService.SetContext, () => operation], [controlService.GetOperation, () => { calls++; return new Promise(() => {}) }],
+  ] })
+  try {
+    const start = performance.now()
+    const result = await cli(['scale', ...target('127.0.0.1:' + server.port), '--context', 'api', '--replicas', '1', '--expected-revision', '0', '--wait', '--timeout-ms', '100'])
+    expect(result.code).toBe(3)
+    expect(JSON.parse(result.stdout)).toMatchObject(operation)
+    expect(result.stderr).toContain('monoripper operation')
+    expect(performance.now() - start).toBeLessThan(3000)
+    expect(calls).toBe(1)
+  } finally { server.close() }
+}, 15_000)
 
 test('releases and unpublish manage a registry from the command line', async () => {
   const registry = await startRegistry({ dataDir: join(work, 'registry'), projects: { shop: { readTokenEnv: 'USAGE_READ', writeTokenEnv: 'USAGE_WRITE' } } })

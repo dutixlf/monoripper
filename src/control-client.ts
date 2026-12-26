@@ -44,7 +44,7 @@ export function createControlClient(options: ControlClientOptions): ControlClien
   const client = connectGrpc({ host: address[1]!, port: Number(address[2]), ...(options.tls ? { tls: options.tls } : {}) })
   const metadata = { authorization: `Bearer ${options.token}` }
   const scope = { project: options.project, environment: options.environment ?? 'development' }
-  const call = async <T>(method: ControlMethodName, input: object) => await client.call(controlService[method], input, metadata, timeout) as T
+  const call = async <T>(method: ControlMethodName, input: object, limit = timeout) => await client.call(controlService[method], input, metadata, limit) as T
   return {
     getStatus: async () => { const status = statusOf(await call<ControlStatus>('GetStatus', scope)); if (!status.nodes) delete status.nodes; return status },
     async setContext(input) {
@@ -63,10 +63,11 @@ export function createControlClient(options: ControlClientOptions): ControlClien
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 0x7fffffff) throw new MonoripperError('INVALID_ARGUMENT', 'Invalid operation wait timeout')
       const deadline = performance.now() + timeoutMs
       while (true) {
-        const operation = operationOf(await call<Operation>('GetOperation', { ...scope, id }))
+        const remaining = Math.ceil(deadline - performance.now())
+        if (remaining <= 0) throw new MonoripperError('DEADLINE_EXCEEDED', `Operation ${id} is still running; query it again`)
+        const operation = operationOf(await call<Operation>('GetOperation', { ...scope, id }, Math.min(timeout, remaining)))
         if (operation.phase === 'succeeded' || operation.phase === 'failed') return operation
-        if (performance.now() >= deadline) throw new MonoripperError('DEADLINE_EXCEEDED', `Operation ${id} is still running; query it again`)
-        await Bun.sleep(20)
+        await Bun.sleep(Math.max(0, Math.min(20, deadline - performance.now())))
       }
     },
     async setAutoscale(context, policy) {

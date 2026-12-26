@@ -62,6 +62,10 @@ function integer(values: Values, name: string, low: number, high: number): numbe
   const parsed = /^\d{1,10}$/.test(String(value)) ? Number(value) : NaN
   return parsed >= low && parsed <= high ? parsed : usage(`--${name} must be an integer from ${low} to ${high}, got ${JSON.stringify(value)}`)
 }
+function scopeName(values: Values, name: string) {
+  const value = required(values, name)
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value) ? value : usage(`Invalid --${name} name`)
+}
 const requiredInteger = (values: Values, name: string, low: number, high: number) => integer(values, name, low, high) ?? usage(`--${name} is required`)
 /** Bun's resolve and syntax errors are not Error instances, and a module with several problems throws an AggregateError. */
 function describe(error: unknown): string {
@@ -86,7 +90,8 @@ async function releaseDigest(reference: string): Promise<string> {
 }
 
 async function remote(values: Values, run: (client: ControlClient, resume: (id: string) => string) => Promise<void>) {
-  const address = required(values, 'controller'), project = required(values, 'project')
+  const address = required(values, 'controller'), project = scopeName(values, 'project')
+  if (values.environment !== undefined) scopeName(values, 'environment')
   const tokenEnv = String(values['token-env'] ?? 'MONORIPPER_CONTROL_TOKEN')
   const token = process.env[tokenEnv]
   if (!token) throw new MonoripperError('INVALID_CONFIG', `Control credential environment variable ${tokenEnv} is not set`)
@@ -105,12 +110,13 @@ async function finish(client: ControlClient, accepted: Operation[], values: Valu
   let pending = false
   const timeout = integer(values, 'timeout-ms', 1, 0x7fffffff) ?? 30_000
   const results = values.wait ? await Promise.all(accepted.map(async operation => {
+    if (operation.phase === 'succeeded' || operation.phase === 'failed') return operation
     try { return await client.waitOperation(operation.id, timeout) } catch (error) {
       const unknown = error instanceof MonoripperError ? error.code === 'DEADLINE_EXCEEDED' : error instanceof GrpcError && [grpc.UNAVAILABLE, grpc.DEADLINE_EXCEEDED].includes(error.code as 14 | 4)
       if (!unknown) throw error
       pending = true
       console.error(`${describe(error)}\nOperation ${operation.id}${operation.context ? ` (${operation.context})` : ''} was not cancelled. Resume waiting with:\n  ${resume(operation.id)}`)
-      return client.getOperation(operation.id).catch(() => operation)
+      return operation
     }
   })) : accepted
   if (results.some(operation => operation.phase === 'failed')) process.exitCode = 1
@@ -119,7 +125,7 @@ async function finish(client: ControlClient, accepted: Operation[], values: Valu
 }
 
 async function scale(values: Values) {
-  const context = required(values, 'context'), replicas = requiredInteger(values, 'replicas', 0, 64)
+  const context = scopeName(values, 'context'), replicas = requiredInteger(values, 'replicas', 0, 64)
   const revision = integer(values, 'expected-revision', 0, 0xffffffff), requestId = requestIdOf(values)
   integer(values, 'timeout-ms', 1, 0x7fffffff)
   await remote(values, async (client, resume) => {
@@ -164,7 +170,7 @@ async function deploy(values: Values) {
 }
 
 async function autoscale(values: Values) {
-  const context = required(values, 'context')
+  const context = scopeName(values, 'context')
   const names = ['min', 'max', 'target-in-flight']
   if (values.disable && names.some(name => values[name] !== undefined)) usage('Use either --disable or --min, --max and --target-in-flight')
   const policy = values.disable ? undefined : { min: requiredInteger(values, 'min', 1, 64), max: requiredInteger(values, 'max', 1, 64), targetInFlight: requiredInteger(values, 'target-in-flight', 1, 1_000_000) }

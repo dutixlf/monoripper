@@ -183,7 +183,12 @@ async function chaos() {
         events['worker-sigkill'] = (events['worker-sigkill'] ?? 0) + 1
         // With another ready replica only requests on the killed one may fail, until its exit is noticed.
         const survives = workers.some(worker => worker.context === victim.context && worker.pid !== victim.pid)
-        await fault(victim.context, async () => { process.kill(victim.pid, 'SIGKILL'); await until(settled, 30_000) }, survives ? 100 : Infinity)
+        await fault(victim.context, async () => {
+          process.kill(victim.pid, 'SIGKILL')
+          // The controller still counts the replica as ready until it notices the exit; only then does `settled` mean recovered.
+          await until(async () => !(await controller.control.getStatus()).workers.some(worker => worker.pid === victim.pid && worker.ready), 30_000)
+          await until(settled, 30_000)
+        }, survives ? 100 : Infinity)
       }
       await until(settled, 30_000)
     } catch (error) { fail(`chaos round ${round}: ${error instanceof Error ? error.message : error} ${JSON.stringify((await controller.control.getStatus().catch(() => undefined))?.contexts)}`) }

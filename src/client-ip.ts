@@ -1,6 +1,5 @@
 import { isIP, type BlockList } from 'node:net'
 
-const forwarding = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-prefix', 'x-real-ip']
 const normalize = (address: string) => /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1] ?? address
 /** Some proxies append the client port: `1.2.3.4:5678`, `[2001:db8::1]:5678`. */
 const withoutPort = (hop: string) => /^\[(.*)\](?::\d+)?$/.exec(hop)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(hop)?.[1] ?? hop
@@ -33,7 +32,9 @@ export function clientAddress(list: BlockList | undefined, peer: string | undefi
 }
 
 export function stripForwarding(headers: Headers): void {
-  for (const name of forwarding) headers.delete(name)
+  headers.delete('forwarded')
+  headers.delete('x-real-ip')
+  for (const name of [...headers.keys()]) if (name.startsWith('x-forwarded-')) headers.delete(name)
 }
 
 /** Client address as resolved by the gateway; the header cannot be supplied by external clients. */

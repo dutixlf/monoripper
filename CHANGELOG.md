@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- The gateway removes all X-Forwarded-* headers from untrusted peers, including X-Forwarded-Server and X-Forwarded-SSL.
 - services.fetch passes Unicode claim values instead of failing before dispatch.
 - Repeated requestContext reads now return the same deadline. Time in the calling handler reduces the budget sent by services.fetch.
 - HTTP/1.0 without Host and valid zero-padded ports work. Invalid IPv6 hosts and out-of-range ports get 400 instead of 500.

@@ -42,6 +42,13 @@ test('cross-context aliases resolve against tsconfig and report file/line', asyn
   })
 })
 
+test('a context named shared still has a private boundary', async () => {
+  await fixture({ 'user/index.ts': 'import "../billing/service"', 'billing/service.ts': 'export const value=42' }, root => {
+    const named = { ...app, contexts: { user: app.contexts.user!, shared: app.contexts.billing! } }
+    expect(checkApp(named, { root }).map(error => error.code)).toEqual(['IMPORT_BOUNDARY_VIOLATION'])
+  })
+})
+
 test('shared barrel cannot hide a dependency on a context', async () => {
   await fixture({
     'user/index.ts': 'export {value} from "../shared/index"',

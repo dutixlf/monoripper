@@ -50,6 +50,8 @@
 
 ### Releases, registry and CLI
 
+- Import checks enforce boundaries even for a context named `shared`.
+
 - Repeated uploads check the supplied bytes even for an existing digest, repair mismatched metadata, and no longer race another repair or deletion of that digest.
 
 - **Breaking:** the CLI exits with 2 for an invalid command, options or configuration and with 3 when `--wait` ends before the operation does; both were 1.

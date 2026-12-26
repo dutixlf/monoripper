@@ -73,7 +73,7 @@ export function checkApp(app: AppDefinition, settings: { root?: string } = {}): 
       throw new MonoripperError('INVALID_CONFIG', 'Context import roots overlap; set non-overlapping context.root directories')
     }
   }
-  const owner = (file: string) => boundaries.find(boundary => within(file, boundary.root))?.name ?? 'shared'
+  const owner = (file: string) => boundaries.find(boundary => within(file, boundary.root))?.name
   const visited = new Set<string>()
   const sdkDirectory = dirname(fileURLToPath(import.meta.url))
   /** TypeScript prefers `x.d.ts` over `x.js` beside it; the imports that run are in the JavaScript file. */
@@ -121,10 +121,10 @@ export function checkApp(app: AppDefinition, settings: { root?: string } = {}): 
       const target = canonical(resolvedFile)
       // External packages are libraries, not application context roots. SDK source
       // imports in development fixtures are equivalent to importing published monoripper.
-      if (target.includes(sep + 'node_modules' + sep) || (within(target, sdkDirectory) && owner(target) === 'shared')) return
+      if (target.includes(sep + 'node_modules' + sep) || (within(target, sdkDirectory) && owner(target) === undefined)) return
       const from = owner(file)
       const to = owner(target)
-      if (to !== 'shared' && from !== to) report(node, 'IMPORT_BOUNDARY_VIOLATION', `${from} cannot import ${to}: ${specifier}; move shared logic into a shared module`)
+      if (to !== undefined && from !== to) report(node, 'IMPORT_BOUNDARY_VIOLATION', `${from ?? 'shared'} cannot import ${to}: ${specifier}; move shared logic into a shared module`)
       if (!declaration.test(target) && code.includes(extname(target))) scan(target)
     }
     function visit(node: ts.Node) {

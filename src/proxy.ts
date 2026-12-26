@@ -57,7 +57,7 @@ export async function proxy(options: ProxyOptions): Promise<ProxyResult> {
     if (late) return { status: 504, code: 'DEADLINE_EXCEEDED' }
     const code = error instanceof UpstreamFailure ? error.code : 'UPSTREAM_ERROR'
     return { status: failureStatus[code], code }
-  } finally { clearTimeout(timer) }
+  } finally { clearTimeout(timer); client.signal.removeEventListener('abort', left) }
 
   const headers = forwardingHeaders(head.headers)
   const init = { status: head.status, statusText: head.statusText, headers }
@@ -81,8 +81,10 @@ function relayBody(exchange: Exchange, { worker, client, idleTimeoutMs, onCut }:
   let open = true
   let lastPull = performance.now()
   const stream: OpenStream = { startedAt: lastPull, end: () => cut('going_away') }
+  const left = () => cut('client')
   const close = () => {
     open = false
+    client.signal.removeEventListener('abort', left)
     clearTimeout(timer)
     worker.streams.delete(stream)
     release()
@@ -103,7 +105,7 @@ function relayBody(exchange: Exchange, { worker, client, idleTimeoutMs, onCut }:
     if (rest <= 0) cut('idle'); else timer = setTimeout(watch, rest)
   }
   worker.streams.add(stream)
-  if (client.signal.aborted) cut('client'); else client.signal.addEventListener('abort', () => cut('client'), { once: true })
+  if (client.signal.aborted) left(); else client.signal.addEventListener('abort', left, { once: true })
   if (open && idleTimeoutMs) watch()
   return new ReadableStream<Uint8Array>({
     start(own) { controller = own },

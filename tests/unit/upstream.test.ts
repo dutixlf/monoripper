@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createServer, type Server, type Socket } from 'node:net'
 import { createServer as createTlsServer } from 'node:tls'
+import { getEventListeners } from 'node:events'
+import { proxy, type OpenStream } from '../../src/proxy'
 import { readFileSync } from 'node:fs'
 import { Exchange, openSocket } from '../../src/upstream'
 import { caFile, tls } from '../helpers/releases'
@@ -25,7 +27,7 @@ async function replica(respond: (socket: Socket, head: string, connection: numbe
   await new Promise(resolve => server.once('listening', resolve))
   const endpoint = { hostname: '127.0.0.1', port: (server.address() as { port: number }).port, headers: {} }
   const send = (method = 'GET', target = '/') => new Exchange(endpoint, { method, target, headers: new Headers(), body: null }, 1000)
-  return { log, send }
+  return { log, send, endpoint }
 }
 async function text(exchange: Exchange) {
   let out = ''
@@ -33,6 +35,25 @@ async function text(exchange: Exchange) {
   return out
 }
 const ok = 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'
+
+test('the proxy releases client abort listeners after headers, failures and streams', async () => {
+  const { endpoint } = await replica((socket, head) => {
+    if (head.includes('/error')) socket.destroy()
+    else if (head.includes('/stream')) socket.end('HTTP/1.1 200 OK\r\n\r\nbody')
+    else socket.end('HTTP/1.1 204 No Content\r\n\r\n')
+  })
+  const worker = { endpoint, inFlight: 0, streams: new Set<OpenStream>() }
+  const client = { signal: new AbortController().signal, timeout() {} }
+  for (const target of ['/empty', '/error', '/stream']) {
+    const request = { method: 'GET', target, headers: new Headers(), body: null }
+    const result = await proxy({ worker, client, request, timeoutMs: 1000, idleTimeoutMs: 1000, maxRequestBytes: 1000 })
+    if (result instanceof Response) await result.text()
+    expect(result.status).toBe(target === '/empty' ? 204 : target === '/error' ? 502 : 200)
+    expect(getEventListeners(client.signal, 'abort')).toHaveLength(0)
+    expect(worker.inFlight).toBe(0)
+    expect(worker.streams.size).toBe(0)
+  }
+})
 
 test('connections are reused, and a request that may have been processed is never sent twice', async () => {
   const { log, send } = await replica((socket, head) => { if (head.includes('/kill')) socket.destroy(); else socket.write(ok) })

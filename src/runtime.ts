@@ -11,7 +11,7 @@ import { GatewayMetrics } from './metrics'
 import { WorkerPool } from './worker-pool'
 import { websocketLimits } from './process-worker'
 import { connectWebSocket, type WebSocketRelay } from './websocket'
-import { newTraceId, parseClaims, traceFrom, traceRule } from './request-context'
+import { claimsHeader, newTraceId, parseClaims, traceFrom, traceRule } from './request-context'
 import { StateStore } from './state-store'
 import { Controller, type ControllerSource } from './controller'
 import { Cluster } from './cluster'
@@ -214,7 +214,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       headers.set('x-monoripper-request-id', crypto.randomUUID())
       headers.set('x-monoripper-deadline-ms', String(budget))
       if (envelope.caller) headers.set('x-monoripper-caller', envelope.caller)
-      if (envelope.claims && Object.keys(envelope.claims).length) headers.set('x-monoripper-claims', JSON.stringify(envelope.claims))
+      if (envelope.claims && Object.keys(envelope.claims).length) headers.set('x-monoripper-claims', claimsHeader(envelope.claims))
       for (const [name, value] of Object.entries(endpoint.headers)) headers.set(name, value)
       if (websocket) {
         const deadline = AbortSignal.timeout(budget)

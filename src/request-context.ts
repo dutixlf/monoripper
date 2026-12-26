@@ -20,6 +20,9 @@ export function traceFrom(headers: Headers): string {
   return match && !/^0+$/.test(match[1]!) ? match[1]! : newTraceId()
 }
 
+/** JSON escapes keep the internal header ASCII even for non-Latin claim values. */
+export const claimsHeader = (claims: Record<string, string>) => JSON.stringify(claims).replace(/[\x7f-\uffff]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
+
 /** Parses the claim header; anything malformed yields no claims rather than partial trust. */
 export function parseClaims(value: string | null, allowed?: readonly string[]): Record<string, string> {
   if (!value || value.length > 4096) return {}
@@ -75,7 +78,7 @@ export const services: Services = {
         headers.set('x-monoripper-deadline-ms', String(remaining))
         timer = setTimeout(() => late.abort(new DOMException('The operation timed out.', 'TimeoutError')), remaining)
       }
-      if (claims) headers.set('x-monoripper-claims', JSON.stringify(claims))
+      if (claims) headers.set('x-monoripper-claims', claimsHeader(claims))
       const signal = rest.signal ? AbortSignal.any([rest.signal, late.signal]) : late.signal
       // The deadline covers response headers; the gateway bounds the body. `timeout: false` lifts Bun's own 300 s limit.
       try { return await fetch(target, { ...rest, headers, redirect: 'manual', proxy: '', signal, timeout: false } as BunFetchRequestInit) } finally { clearTimeout(timer) }

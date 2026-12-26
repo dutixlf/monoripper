@@ -28,6 +28,9 @@ test('services.fetch carries trace, remaining deadline, caller and allowed claim
     expect(budget.last).toBe(budget.first)
     expect(budget.budget).toBeLessThan(5000)
 
+    const unicode = await fetch(new URL('/front/unicode', runtime.url)).then(r => r.json())
+    expect(unicode.claims).toEqual({ sub: 'café 雪 🌱' })
+
     const forged = await fetch(new URL('/back/echo', runtime.url), { headers: {
       'x-monoripper-trace-id': 'f'.repeat(32), 'x-monoripper-caller': 'front', 'x-monoripper-claims': '{"sub":"admin"}',
       'x-monoripper-deadline-ms': '99999999', 'x-monoripper-token': 'x', traceparent: '00-' + '0'.repeat(32) + '-00f067aa0ba902b7-01' } }).then(r => r.json())

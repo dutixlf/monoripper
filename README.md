@@ -161,6 +161,9 @@ Operations of one context run one at a time. Different contexts deploy, drain, s
 An operation interrupted by a controller crash is applied again at the next start. If the controller stops during three such replays in a row, the next start fails the operation with `REPLAY_LIMIT` and rolls it back like any other failed operation.
 If another context has already taken the previous release's routes after a switch, the failed replay keeps the switched release and reports why it could not roll back.
 
+Back up the stopped runtime's data directory before upgrading. Both 0.1.0-prototype and 0.2.0-prototype use state schema 2,
+but neither reads the new `replays` field on an interrupted replay. Let operations finish before downgrading. A downgrade does not restore trimmed history.
+
 Crashed replicas are replaced automatically. Defaults: `recovery: { maxRestarts: 3, backoffMs: 100, maxBackoffMs: 30000, resetAfterMs: 60000 }`, counted per context:
 
 - The first attempt starts after `backoffMs`. Each further attempt doubles the delay, up to `maxBackoffMs` (default: 30000, or `backoffMs` if that is larger). One attempt tries every missing replica and keeps those that start.

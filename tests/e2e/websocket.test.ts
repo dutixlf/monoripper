@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { defineApp, monoripper, type Runtime, type ServeOptions } from '../../src/index'
 import exampleApp from '../../examples/websocket/app'
 import { clientFrame } from '../../src/websocket'
+import { until } from '../helpers/control'
 
 const root = join(import.meta.dir, '../fixtures/local')
 const liveApp = defineApp({ project: 'websocket-test', contexts: {
@@ -61,6 +62,7 @@ async function rawClient(target: Runtime, path: string, headers = '') {
   let buffer = Buffer.alloc(0)
   let upgraded = false
   const texts: string[] = []
+  let binaryBytes = 0
   let closed = false
   let code!: (value: number) => void
   const closeCode = new Promise<number>(resolve => { code = value => { closed = true; resolve(value) } })
@@ -81,6 +83,7 @@ async function rawClient(target: Runtime, path: string, headers = '') {
         const payload = buffer.subarray(offset, offset + length)
         if ((buffer[0]! & 0x0f) === 8) code(payload.readUInt16BE(0))
         else if ((buffer[0]! & 0x0f) === 1) texts.push(payload.toString())
+        else if ((buffer[0]! & 0x0f) === 2) binaryBytes += payload.length
         buffer = buffer.subarray(offset + length)
       }
     },
@@ -88,7 +91,7 @@ async function rawClient(target: Runtime, path: string, headers = '') {
   } })
   socket.write(`GET ${path} HTTP/1.1\r\nHost: ${target.url.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n${headers}\r\n`)
   for (let attempt = 0; attempt < 200 && !texts.length && !closed; attempt++) await Bun.sleep(10)
-  return { first: texts[0], closeCode, end: () => socket.terminate(), send: (data: Uint8Array) => socket.write(data), pause: () => socket.pause() }
+  return { first: texts[0], closeCode, end: () => socket.terminate(), texts, binaryBytes: () => binaryBytes, send: (data: Uint8Array) => socket.write(data), pause: () => socket.pause(), resume: () => socket.resume() }
 }
 
 test('text and binary echo through the gateway and outlive the request timeout', async () => {
@@ -318,24 +321,36 @@ test('trusted proxies keep X-Forwarded-For and resolve the client address', asyn
   } finally { await proxied.stop() }
 })
 
-test('a client that stops reading is closed at maxBufferedBytes and the gateway keeps serving', async () => {
-  const bounded = await start({ http: { port: 0, websocket: { maxMessageBytes: 64 * 1024, maxBufferedBytes: 256 * 1024 } }, admin: { port: 0 } })
+test('a client that stops reading is closed, its buffers stay bounded and the gateway keeps serving', async () => {
+  const bounded = await start({ http: { port: 0, websocket: { maxMessageBytes: 64 * 1024, maxBufferedBytes: 256 * 1024, idleTimeoutSeconds: 1 } }, admin: { port: 0 } })
   try {
     const stalled = await rawClient(bounded, '/live/echo')
     expect(stalled.first).toBe('ready')
     stalled.send(clientFrame(1, new TextEncoder().encode('flood:400:60000')))
     stalled.pause()
     let text = ''
-    for (let attempt = 0; attempt < 100 && !/monoripper_websocket_connections\{context="live"\} 0/.test(text); attempt++) {
-      await Bun.sleep(50)
+    await until(async () => {
+      expect((await fetch(new URL('/live/pid', bounded.url))).status).toBe(200)
       text = await fetch(new URL('/-/metrics', bounded.adminUrl)).then(r => r.text())
-    }
-    expect(text).toContain('monoripper_websocket_connections{context="live"} 0')
-    expect(text).toContain('monoripper_websocket_closed_total{context="live",reason="backpressure"} 1')
-    expect((await fetch(new URL('/live/pid', bounded.url))).status).toBe(200)
+      return text.includes('monoripper_websocket_connections{context="live"} 0')
+    }, 15_000)
+    // Bun before 1.4.0 keeps delivering replica data after pause(), which overflows the relay at once. Later versions really stop
+    // reading, so usually nothing overflows and the socket closes when the stalled client leaves pings unanswered.
+    const reasons = [...text.matchAll(/monoripper_websocket_closed_total\{context="live",reason="(\w+)"\} 1/g)].map(match => match[1])
+    expect(reasons).toHaveLength(1)
+    expect(Bun.semver.satisfies(Bun.version, '>=1.4.0') ? ['client', 'backpressure'] : ['backpressure']).toContain(reasons[0]!)
     stalled.end()
   } finally { await bounded.stop() }
-})
+}, 20_000)
+
+test('a slow client that resumes within the limits receives everything', async () => {
+  const client = await rawClient(runtime, '/live/echo')
+  client.send(clientFrame(1, new TextEncoder().encode('flood:300:60000'))) // 18 MB: more than the kernel buffers, less than maxBufferedBytes.
+  for (let round = 0; round < 3; round++) { client.pause(); await Bun.sleep(150); client.resume(); await Bun.sleep(5) }
+  await until(() => client.texts.includes('flooded'), 10_000)
+  expect(client.binaryBytes()).toBe(300 * 60_000)
+  client.end()
+}, 15_000)
 
 test('review: a replica that closes in open() does not leak connection slots', async () => {
   const limited = await start({ http: { port: 0, websocket: { maxConnections: 2 } }, admin: { port: 0 } })

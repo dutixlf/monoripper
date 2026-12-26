@@ -16,7 +16,7 @@ export const newTraceId = () => randomHex(16)
 
 /** W3C traceparent trace-id when valid and non-zero, otherwise a new random id. */
 export function traceFrom(headers: Headers): string {
-  const match = /^[0-9a-f]{2}-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/.exec(headers.get('traceparent')?.trim() ?? '')
+  const match = /^(?!ff)[0-9a-f]{2}-([0-9a-f]{32})-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$/.exec(headers.get('traceparent')?.trim() ?? '')
   return match && !/^0+$/.test(match[1]!) ? match[1]! : newTraceId()
 }
 

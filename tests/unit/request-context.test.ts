@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test'
 import { services } from '../../src/index'
+import { traceFrom } from '../../src/request-context'
+
+test('forbidden traceparent versions and all-zero parent IDs start fresh traces', () => {
+  const id = 'a'.repeat(32)
+  for (const traceparent of ['ff-' + id + '-00f067aa0ba902b7-01', '00-' + id + '-0000000000000000-01']) {
+    expect(traceFrom(new Headers({ traceparent }))).not.toBe(id)
+  }
+})
 
 test('service calls use the runtime listener and do not follow redirects', async () => {
   const url = process.env.MONORIPPER_SERVICES_URL

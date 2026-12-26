@@ -96,11 +96,20 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
   }
   const releaseDirectory = (project: string, digest: string) => join(root, 'projects', project, digest.slice('sha256:'.length))
 
+  /** Serialize only the commit and removal of the same digest, never the incoming upload. */
+  const mutations = new Map<string, Promise<void>>()
+  async function mutate<T>(digest: string, change: () => Promise<T>): Promise<T> {
+    const result = (mutations.get(digest) ?? Promise.resolve()).then(change)
+    const settled = result.then(() => {}, () => {})
+    mutations.set(digest, settled)
+    try { return await result } finally { if (mutations.get(digest) === settled) mutations.delete(digest) }
+  }
+
   /** A crash or a failing disk can damage a committed release; publishing the same digest again must then repair it. */
-  async function intact(project: string, digest: string): Promise<boolean> {
+  async function intact(project: string, digest: string, manifest: string): Promise<boolean> {
     const directory = releaseDirectory(project, digest)
     try {
-      JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+      if (await readFile(join(directory, 'manifest.json'), 'utf8') !== manifest) return false
       const hasher = new Bun.CryptoHasher('sha256')
       for await (const chunk of Bun.file(join(directory, 'release.tar.gz')).stream()) hasher.update(chunk)
       return 'sha256:' + hasher.digest('hex') === digest
@@ -135,10 +144,6 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
     const declared = Number(request.headers.get('content-length') ?? NaN)
     if (declared > limits.maxArchiveBytes) return publicError(413, 'RELEASE_TOO_LARGE')
     const final = releaseDirectory(project, digest)
-    if (await intact(project, digest)) {
-      await request.body?.cancel().catch(() => {})
-      return Response.json({ project, digest, created: false })
-    }
     const stage = join(uploads, crypto.randomUUID())
     try {
       await mkdir(stage, { mode: 0o700 })
@@ -165,18 +170,21 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
       try { manifest = inspectRelease(new Uint8Array(await readFile(join(stage, 'release.tar.gz'))), limits).manifest }
       catch { throw new UploadError(422, 'INVALID_RELEASE') }
       if (manifest.project !== project) throw new UploadError(422, 'PROJECT_MISMATCH')
-      await writeFile(join(stage, 'manifest.json'), JSON.stringify(manifest), { mode: 0o600, flush: true })
+      const metadata = JSON.stringify(manifest)
+      await writeFile(join(stage, 'manifest.json'), metadata, { mode: 0o600, flush: true })
       await syncDirectory(stage)
       await mkdir(dirname(final), { recursive: true, mode: 0o700 })
-      try { await rename(stage, final) } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error
-        if (await intact(project, digest)) return Response.json({ project, digest, created: false }) // Concurrent identical upload.
-        await withdraw(project, digest)
-        await rename(stage, final)
-      }
-      await syncDirectory(dirname(final))
-      return Response.json({ project, digest, created: true, label: manifest.label ?? null, bytes: size }, { status: 201 })
+      return await mutate(digest, async () => {
+        try { await rename(stage, final) } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error
+          if (await intact(project, digest, metadata)) return Response.json({ project, digest, created: false })
+          await withdraw(project, digest)
+          await rename(stage, final)
+        }
+        await syncDirectory(dirname(final))
+        return Response.json({ project, digest, created: true, label: manifest.label ?? null, bytes: size }, { status: 201 })
+      })
     } catch (error) {
       await request.body?.cancel().catch(() => {})
       if (error instanceof UploadError) return publicError(error.status, error.code)
@@ -205,7 +213,7 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
       const write = request.method === 'PUT' || request.method === 'DELETE'
       if (!write && request.method !== 'GET' && request.method !== 'HEAD') return publicError(405, 'METHOD_NOT_ALLOWED')
       if (!authorized(request, project, write ? 'write' : 'read')) return publicError(401, 'UNAUTHENTICATED')
-      if (request.method === 'DELETE') return blob ? publicError(405, 'METHOD_NOT_ALLOWED') : Response.json({ project, digest, deleted: await withdraw(project, digest) })
+      if (request.method === 'DELETE') return blob ? publicError(405, 'METHOD_NOT_ALLOWED') : Response.json({ project, digest, deleted: await mutate(digest, () => withdraw(project, digest)) })
       if (write) return blob ? upload(request, project, digest) : publicError(405, 'METHOD_NOT_ALLOWED')
       const directory = releaseDirectory(project, digest)
       if (blob) {

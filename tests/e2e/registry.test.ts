@@ -169,6 +169,28 @@ test('publishing again repairs a damaged stored release', async () => {
   await deleteRelease(endpoint, 'shop', value)
 })
 
+test('an existing digest still requires a matching upload', async () => {
+  await publishRelease({ url: registry.url.href, token: credentials.write }, archive)
+  const response = await fetch(blob('shop', digest), { method: 'PUT', headers: auth(credentials.write), body: relabel(archive, 'different') })
+  expect(response.status).toBe(400)
+  expect(await response.json()).toMatchObject({ error: 'DIGEST_MISMATCH' })
+})
+
+test('concurrent publishers repair a damaged release once, including a parseable but invalid manifest', async () => {
+  const endpoint = { url: registry.url.href, token: credentials.write }
+  const bytes = relabel(archive, 'repair'), value = sha256Digest(bytes), stored = join(directory, 'data/projects/shop', value.slice(7))
+  await publishRelease(endpoint, bytes)
+  try {
+    for (const damage of [() => writeFile(join(stored, 'manifest.json'), '{}'), () => truncate(join(stored, 'release.tar.gz'), 10)]) {
+      await damage()
+      const results = await Promise.allSettled(Array.from({ length: 5 }, () => publishRelease(endpoint, bytes)))
+      expect(results.filter(result => result.status === 'rejected')).toEqual([])
+      expect(results.filter(result => result.status === 'fulfilled' && result.value.created)).toHaveLength(1)
+      expect(JSON.parse(await readFile(join(stored, 'manifest.json'), 'utf8')).label).toBe('repair')
+    }
+  } finally { await deleteRelease(endpoint, 'shop', value) }
+})
+
 test('a registry that stops answering ends the download; an unreachable one is a clear error', async () => {
   const hung = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, fetch: request => new URL(request.url).pathname.includes('silent')
     ? new Promise<Response>(() => {}) : new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(10)) } })) })

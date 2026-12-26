@@ -191,6 +191,20 @@ test('concurrent publishers repair a damaged release once, including a parseable
   } finally { await deleteRelease(endpoint, 'shop', value) }
 })
 
+test('the same digest addressed in two projects: each request sees only its own project', async () => {
+  const shop = { url: registry.url.href, token: credentials.write }, other = { ...shop, token: credentials.otherWrite }
+  const bytes = relabel(archive, 'two-projects'), value = sha256Digest(bytes)
+  const foreign = () => fetch(blob('other', value), { method: 'PUT', headers: auth(credentials.otherWrite), body: bytes }).then(async r => [r.status, (await r.json()).error])
+  try {
+    for (let round = 0; round < 5; round++) {
+      const [published, refused, deleted] = await Promise.all([publishRelease(shop, bytes), foreign(), deleteRelease(other, 'other', value)])
+      expect([published.created, refused, deleted.deleted]).toEqual([round === 0, [422, 'PROJECT_MISMATCH'], false])
+      expect(sha256Digest(await downloadRelease(shop, 'shop', value, 1 << 20))).toBe(value)
+    }
+    expect((await listReleases(other, 'other')).releases).toEqual([])
+  } finally { await deleteRelease(shop, 'shop', value) }
+})
+
 test('a registry that stops answering ends the download; an unreachable one is a clear error', async () => {
   const hung = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, fetch: request => new URL(request.url).pathname.includes('silent')
     ? new Promise<Response>(() => {}) : new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(10)) } })) })

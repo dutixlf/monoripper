@@ -1,5 +1,4 @@
 const hopByHop = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade']
-const latin1 = new TextDecoder('latin1')
 
 /** Removes hop-by-hop headers, including those a Connection header names. */
 export function stripHopByHop(headers: Headers): Headers {
@@ -30,14 +29,15 @@ export function headEnd(bytes: Uint8Array, from = 0): number {
 
 /** Parses an HTTP/1.1 response head without its final blank line. Throws on anything malformed. */
 export function parseHead(bytes: Uint8Array): { status: number; statusText: string; headers: Headers } {
-  const [statusLine, ...lines] = latin1.decode(bytes).split('\r\n')
+  // TextDecoder('latin1') maps bytes 0x80–0x9f through Windows-1252, which can produce invalid header values.
+  const [statusLine, ...lines] = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1').split('\r\n')
   const match = /^HTTP\/1\.1 ([1-5]\d\d)(?: (.*))?$/.exec(statusLine!)
   if (!match) throw new Error('Malformed upstream status')
   const headers = new Headers()
   for (const line of lines) {
     const colon = line.indexOf(':')
     if (colon <= 0) throw new Error('Malformed upstream header')
-    headers.append(line.slice(0, colon), line.slice(colon + 1).trim())
+    headers.append(line.slice(0, colon), line.slice(colon + 1))
   }
   return { status: Number(match[1]), statusText: match[2] ?? '', headers }
 }

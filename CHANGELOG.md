@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- Response headers keep their original bytes. Some UTF-8 sequences caused 502 or lost their last byte.
 - **Breaking:** `lifecycle.requestTimeoutMs` bounds the time to response headers, not the response body. The body is bounded by the new `lifecycle.streamIdleTimeoutMs`
   (300000, 0 disables it): it is cut when neither the replica sent nor the client took a byte for that long. Server-Sent Events and long downloads now work.
 - A handler slower than 10 seconds no longer gets 502, and values above 30 seconds and above 5 minutes work. Bun's own timeouts applied before.

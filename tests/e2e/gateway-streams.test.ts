@@ -161,6 +161,18 @@ test('lengths, ranges, header bytes and early answers survive the relay', async 
   })
 })
 
+test('response headers preserve bytes in the C1 range and trailing non-ASCII whitespace', async () => {
+  await withRuntime({}, async runtime => {
+    const client = raw(runtime, '')
+    const value = '\xe2\x82\xac\xc2\xa0'
+    client.socket.write(Buffer.from(request('/s/headers', 'GET', 'X-Utf8: ' + value + '\r\n'), 'latin1'))
+    await until(() => client.text.includes('\r\n\r\n'))
+    client.socket.destroy()
+    expect(client.text).toStartWith('HTTP/1.1 200')
+    expect(client.text.match(/\r\nx-utf8: (.*)\r\n/i)?.[1]).toBe(value)
+  })
+})
+
 test('a Host header cannot change the routed path', async () => {
   await withRuntime({}, async runtime => {
     for (const host of ['x/s/pid?', 'x/s/pid#', 'a@b', 'x\\s']) {

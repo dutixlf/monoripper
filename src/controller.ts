@@ -121,7 +121,7 @@ export class Controller {
   }
   /** With node agents, missing capacity or an unavailable node at startup is not fatal: replicas are placed when nodes can take them. */
   private async coldScale(context: string) {
-    const count = this.store.current.desired[context]!
+    const count = this.liveTarget(context)!
     const source = await this.workerSource(context, this.routing.get(context)?.release)
     if (!this.cluster) return this.pool.scale(context, count, source)
     try { await this.pool.fill(context, count, source) } catch (error) {
@@ -485,16 +485,19 @@ export class Controller {
     this.errors.delete(context); this.waiting.delete(context); this.routing.delete(context); this.compatibility.delete(context)
   }
 
+  /** Replicas the serving release should have now. An unapplied operation must not grow it: that could take the capacity the operation needs. */
+  private liveTarget(context: string): number | undefined {
+    const pending = this.activeOperation(context)
+    return pending && !this.applied.has(pending.id) ? pending.previousReplicas : this.store.current.desired[context]
+  }
+
   /** Starts missing replicas on the release that serves traffic now. It needs no storage, so it also works while storage fails. */
   private async recover(context: string) {
     if (this.closing) return
-    const desired = this.store.current.desired[context], route = this.routing.get(context)
-    if (desired === undefined || !route) return
-    const pending = this.activeOperation(context)
-    // Do not grow the old serving set to the new release's target, consuming its surge capacity.
-    const target = pending && !this.applied.has(pending.id) ? pending.previousReplicas : desired
+    const target = this.liveTarget(context), route = this.routing.get(context)
+    if (target === undefined || !route) return
     if (this.pool.ready(context).length >= target) { this.recovered(context); return }
-    if (this.store.healthy && pending) return // That operation is queued next; it recovers or reschedules.
+    if (this.store.healthy && this.activeOperation(context)) return // That operation is queued next; it recovers or reschedules.
     const recovery = this.recoveries.get(context) ?? { restarts: 0 }
     this.recoveries.set(context, recovery)
     recovery.restarts++

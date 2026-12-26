@@ -66,3 +66,20 @@ test('a storage interruption after the switch never rolls routes back under live
     expect(operation.phase).toBe('succeeded')
   } finally { await h.controller.close() }
 })
+
+test('a storage interruption during a replay starts the old replica count, leaving the deployment its capacity', async () => {
+  const id = crypto.randomUUID()
+  const h = await harness({ releases, initial: { api: 1 }, settings: { capacity: { maxReplicas: 4 } }, state: next => {
+    next.desired.api = 3; next.releases.api = v2
+    next.operations.push({ id, requestId: id, context: 'api', replicas: 3, release: v2, previousReplicas: 1, previousRelease: v1,
+      payloadHash: 'a'.repeat(64), revision: 0, phase: 'accepted', createdAt: 1, updatedAt: 1 })
+  } })
+  const repair = breakStorage(h.store)
+  try {
+    await h.controller.initialize()
+    expect(h.ready('api').map(worker => worker.release)).toEqual([v1])
+    repair()
+    expect(await h.done(id)).toMatchObject({ phase: 'succeeded' })
+    expect(h.ready('api').map(worker => worker.release)).toEqual([v2, v2, v2])
+  } finally { await h.controller.close() }
+})

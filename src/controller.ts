@@ -8,6 +8,7 @@ import { publicOperation, type AutoscalePolicy, type ControlError, type ControlS
 import { Autoscaler, defaultAutoscale } from './autoscale'
 import { isActive, totalReplicas, type Snapshot, type StateStore, type StoredOperationView } from './state-store'
 import { logEvent } from './log'
+import { NodeUnavailableError } from './cluster'
 import type { WorkerPool } from './worker-pool'
 import type { WorkerSource } from './process-worker'
 import { collectReleases, type ReleaseCache } from './release-cache'
@@ -116,13 +117,13 @@ export class Controller {
         .filter(release => release !== undefined)
     }, this.options.logging?.format)
   }
-  /** With node agents, missing capacity at startup is not fatal: replicas are placed when nodes connect. */
+  /** With node agents, missing capacity or an unavailable node at startup is not fatal: replicas are placed when nodes can take them. */
   private async coldScale(context: string) {
     const count = this.store.current.desired[context]!
     const source = await this.workerSource(context, this.routing.get(context)?.release)
     if (!this.cluster) return this.pool.scale(context, count, source)
     try { await this.pool.fill(context, count, source) } catch (error) {
-      if (codeOf(error, '') !== 'CAPACITY_EXCEEDED') throw error
+      if (!(error instanceof NodeUnavailableError) && codeOf(error, '') !== 'CAPACITY_EXCEEDED') throw error
       this.waiting.add(context)
       this.scheduleRecovery(context, { code: 'CAPACITY_EXCEEDED', message: 'Waiting for node capacity' })
     }

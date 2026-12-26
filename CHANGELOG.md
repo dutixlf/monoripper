@@ -35,6 +35,7 @@
 - Two agents with one id no longer withdraw each other's replicas on every heartbeat: the second gets `409 NODE_ID_IN_USE`.
 - A replica whose node was lost or restarted during its start is no longer routed. A replica whose assignment was cancelled is stopped by its agent.
 - A node that is full, stopping or cut off from its registry no longer fails a deployment when another node can take the replica.
+- A node that is unreachable or cut off from its registry no longer makes a controller restart fail; its replicas are placed later.
 - A stopping agent leaves the cluster before it drains, and a hung registry or a slow remote start no longer blocks shutdown.
 - The agent limits the time to response headers only and no longer cuts established streams or requests that are silent for longer than a minute.
 - `services.fetch` across nodes keeps `content-encoding` and the body consistent; compressed responses failed to decode.

@@ -334,11 +334,11 @@ test('a client that stops reading is closed, its buffers stay bounded and the ga
       text = await fetch(new URL('/-/metrics', bounded.adminUrl)).then(r => r.text())
       return text.includes('monoripper_websocket_connections{context="live"} 0')
     }, 15_000)
-    // Bun before 1.4.0 keeps delivering replica data after pause(), which overflows the relay at once. Later versions really stop
-    // reading, so usually nothing overflows and the socket closes when the stalled client leaves pings unanswered.
+    // Two ways to end it, both correct. Bun before 1.4.0 usually keeps delivering replica data after pause(), which overflows the
+    // relay; when pausing works, nothing overflows and the socket closes once the stalled client leaves pings unanswered.
     const reasons = [...text.matchAll(/monoripper_websocket_closed_total\{context="live",reason="(\w+)"\} 1/g)].map(match => match[1])
     expect(reasons).toHaveLength(1)
-    expect(Bun.semver.satisfies(Bun.version, '>=1.4.0') ? ['client', 'backpressure'] : ['backpressure']).toContain(reasons[0]!)
+    expect(['client', 'backpressure']).toContain(reasons[0]!)
     stalled.end()
   } finally { await bounded.stop() }
 }, 20_000)

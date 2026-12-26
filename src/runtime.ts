@@ -54,7 +54,7 @@ async function closeGateway(server: Bun.Server<WebSocketRelay>): Promise<void> {
   await Promise.race([server.stop(true), Bun.sleep(200)])
   server.unref()
 }
-const hostRule = /^(?:[a-z0-9._~-]*|\[[0-9a-f:.]+\])(?::\d{0,5})?$/i
+const hostRule = /^(?:[a-z0-9._~-]*|\[[0-9a-f:.]+\])(?::\d*)?$/i
 interface Envelope { traceId: string; deadlineMs: number; caller?: string; claims?: Record<string, string>; client?: string }
 type Bootstrap = { project: string; digest: string; archive?: Uint8Array }
 /** `<project>@sha256:<hex>`, a `release.json` written by publish, or a release archive. */
@@ -187,7 +187,10 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       if (upgrade !== null && (!websocket || !gateway)) return reject(501, 'UPGRADE_NOT_SUPPORTED')
       // Bun 1.3.13 builds request.url from the raw Host header, so a Host such as `x/admin?` would replace the path.
       if (!hostRule.test(request.headers.get('host') ?? '')) return reject(400, 'INVALID_HOST')
-      const url = new URL(request.url)
+      // Bun gives us only the request target when an HTTP/1.0 client omits Host.
+      const target = request.url
+      const url = URL.parse(target.startsWith('/') ? 'http://localhost' + target : target)
+      if (!url) return reject(400, 'INVALID_HOST')
       if (!validPath(url.pathname)) return reject(400, 'INVALID_PATH')
       const owner = controller.owner(websocket ? 'GET' : request.method, url.pathname)
       if (!owner) return reject(404, 'NOT_FOUND')

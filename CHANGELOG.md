@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- HTTP/1.0 without Host and valid zero-padded ports work. Invalid IPv6 hosts and out-of-range ports get 400 instead of 500.
 - Response headers keep their original bytes. Some UTF-8 sequences caused 502 or lost their last byte.
 - **Breaking:** `lifecycle.requestTimeoutMs` bounds the time to response headers, not the response body. The body is bounded by the new `lifecycle.streamIdleTimeoutMs`
   (300000, 0 disables it): it is cut when neither the replica sent nor the client took a byte for that long. Server-Sent Events and long downloads now work.

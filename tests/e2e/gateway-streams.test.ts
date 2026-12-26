@@ -173,9 +173,20 @@ test('response headers preserve bytes in the C1 range and trailing non-ASCII whi
   })
 })
 
+test('HTTP/1.0 without Host, IPv6, punycode and zero-padded ports reach the handler', async () => {
+  await withRuntime({}, async runtime => {
+    for (const host of ['', '[::1]:8080', 'xn--e1afmkfd.xn--p1ai', 'localhost:000080']) {
+      const client = raw(runtime, host ? `GET /s/plain HTTP/1.1\r\nHost: ${host}\r\n\r\n` : 'GET /s/plain HTTP/1.0\r\n\r\n')
+      await until(() => client.text.includes('\r\n\r\n'))
+      client.socket.destroy()
+      expect(client.text).toStartWith('HTTP/1.1 200')
+    }
+  })
+})
+
 test('a Host header cannot change the routed path', async () => {
   await withRuntime({}, async runtime => {
-    for (const host of ['x/s/pid?', 'x/s/pid#', 'a@b', 'x\\s']) {
+    for (const host of ['x/s/pid?', 'x/s/pid#', 'a@b', 'x\\s', '[::::]', 'localhost:65536']) {
       const client = raw(runtime, `GET /elsewhere HTTP/1.1\r\nHost: ${host}\r\n\r\n`)
       await until(() => client.text.includes('\r\n\r\n'))
       expect(client.text).toStartWith('HTTP/1.1 400')

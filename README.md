@@ -424,7 +424,8 @@ export default defineContext({
 ```
 
 `services.fetch` goes through the gateway with the caller's trace and remaining deadline, routes by ownership (unknown paths 404),
-sets `caller` to the calling context. The deadline covers the response headers; the body may take longer. It passes only claim names listed in `services: { claims: ['sub', 'tenant'] }`. It works across nodes.
+sets `caller` to the calling context. The deadline covers the response headers; the body may take longer. Calls from a response stream that is still open after the deadline, and from WebSocket handlers, get the full `requestTimeoutMs`.
+It passes only claim names listed in `services: { claims: ['sub', 'tenant'] }`. It works across nodes.
 Claims are only as trustworthy as the calling context's authentication.
 
 ## Autoscaling

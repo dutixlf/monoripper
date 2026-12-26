@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
+import { until } from '../helpers/control'
 import { defineApp, monoripper } from '../../src/index'
 
 const root = join(import.meta.dir, '../fixtures/services')
@@ -41,5 +42,25 @@ test('services.fetch carries trace, remaining deadline, caller and allowed claim
     expect(forged.deadline).toBeLessThanOrEqual(Date.now() + 5000)
     expect(await fetch(new URL('/front/missing', runtime.url)).then(r => r.json())).toBe(404)
     expect(await fetch(new URL('/front/forge', runtime.url)).then(r => r.json())).toBe(401)
+  } finally { await runtime.stop() }
+})
+
+test('the deadline ends with the response headers: streams and WebSockets keep calling, an overrun handler does not', async () => {
+  const runtime = await monoripper.serve({ app, root, initial: { front: { replicas: 1 }, back: { replicas: 1 } }, http: { port: 0 }, lifecycle: { requestTimeoutMs: 300 } })
+  try {
+    expect(await fetch(new URL('/front/stream', runtime.url)).then(r => r.text())).toBe('open 200')
+
+    const socket = new WebSocket(new URL('/front/socket', runtime.url).href.replace('http', 'ws'))
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
+    const ask = () => new Promise(resolve => { socket.onmessage = event => resolve(event.data); socket.send('call') })
+    expect(await ask()).toBe('200')
+    await Bun.sleep(400)
+    expect(await ask()).toBe('200')
+    socket.close()
+
+    expect((await fetch(new URL('/front/overrun', runtime.url))).status).toBe(504)
+    const result = () => fetch(new URL('/front/overrun-result', runtime.url)).then(r => r.text())
+    await until(async () => await result() !== '')
+    expect(await result()).toBe('TimeoutError') // The gateway has answered 504: nobody waits for this call.
   } finally { await runtime.stop() }
 })

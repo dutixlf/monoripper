@@ -1,5 +1,6 @@
 import { defineContext, requestContext, services } from '../../../src/index'
 
+let overrun = ''
 export default defineContext({
   create: ({ app }) => app
     .get('/front/call', async ({ request }) => {
@@ -14,6 +15,21 @@ export default defineContext({
       return { started, first, last: requestContext(request).deadline, budget: (await back.json()).budget }
     })
     .get('/front/unicode', async ({ request }) => (await services.fetch('/back/echo', { request, claims: { sub: 'café 雪 🌱' } })).json())
+    .get('/front/stream', ({ request }) => new Response(new ReadableStream({ async start(controller) {
+      controller.enqueue(new TextEncoder().encode('open '))
+      while (Date.now() <= requestContext(request).deadline) await Bun.sleep(10)
+      const outcome = await services.fetch('/back/echo', { request }).then(response => response.status, error => error.name)
+      controller.enqueue(new TextEncoder().encode(String(outcome)))
+      controller.close()
+    } })))
+    .get('/front/overrun', async ({ request }) => {
+      while (Date.now() <= requestContext(request).deadline + 100) await Bun.sleep(10)
+      overrun = await services.fetch('/back/echo', { request }).then(response => String(response.status), error => error.name)
+    })
+    .get('/front/overrun-result', () => overrun)
+    .ws('/front/socket', { async message(ws: { data: object; send(text: string): unknown }) {
+      ws.send(await services.fetch('/back/echo', { request: (ws.data as { request: Request }).request }).then(response => String(response.status), error => error.name))
+    } })
     .get('/front/missing', async () => (await services.fetch('/nobody/home')).status)
     .get('/front/forge', async () => (await fetch(new URL('/back/echo', process.env.MONORIPPER_SERVICES_URL), { headers: { 'x-monoripper-services-token': 'guess' } })).status),
 })

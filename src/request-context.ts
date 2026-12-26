@@ -75,16 +75,23 @@ export const services: Services = {
       const headers = new Headers(rest.headers)
       for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('x-monoripper-')) headers.delete(name)
       headers.set('x-monoripper-services-token', token)
+      if (claims) {
+        headers.set('x-monoripper-claims', claimsHeader(claims))
+      }
       const late = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined
       if (request) {
         const parent = requestContext(request)
-        const remaining = Math.max(1, parent.deadline - Date.now())
+        const remaining = parent.deadline - Date.now()
+        const expired = () => new DOMException('The operation timed out.', 'TimeoutError')
         headers.set('x-monoripper-trace-id', parent.traceId)
-        headers.set('x-monoripper-deadline-ms', String(remaining))
-        timer = setTimeout(() => late.abort(new DOMException('The operation timed out.', 'TimeoutError')), remaining)
+        // The gateway aborts a request without response headers at its deadline. One that is still open is streaming its
+        // response, which the deadline does not cover; its calls get the gateway's own limit.
+        if (remaining > 0) {
+          headers.set('x-monoripper-deadline-ms', String(remaining))
+          timer = setTimeout(() => late.abort(expired()), remaining)
+        } else if (request.signal.aborted) throw expired()
       }
-      if (claims) headers.set('x-monoripper-claims', claimsHeader(claims))
       const signal = rest.signal ? AbortSignal.any([rest.signal, late.signal]) : late.signal
       // The deadline covers response headers; the gateway bounds the body. `timeout: false` lifts Bun's own 300 s limit.
       try { return await fetch(target, { ...rest, headers, redirect: 'manual', proxy: '', signal, timeout: false, ...(reuseConnections ? {} : { keepalive: false }) } as BunFetchRequestInit) } finally { clearTimeout(timer) }

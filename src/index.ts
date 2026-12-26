@@ -18,7 +18,7 @@ export async function connectControl(options: import('./control-client').Control
   return createControlClient(options)
 }
 /** Builds a deterministic release archive from an app manifest. */
-export async function pack(options: { app: string; out: string; label?: string }) {
+export async function pack(options: { app: string; out: string; label?: string; signal?: AbortSignal }) {
   return (await import('./release')).pack(options)
 }
 /** Uploads a release archive; repeating identical bytes is safe. */

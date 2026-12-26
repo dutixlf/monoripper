@@ -1,13 +1,18 @@
+import { afterAll } from 'bun:test'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pack } from '../../src/release'
+import { createArchive, readArchive } from '../../src/archive'
 
 export const sdk = join(import.meta.dir, '../../src/index.ts')
 export const fixtures = join(import.meta.dir, '../fixtures')
 export const token = () => crypto.randomUUID() + crypto.randomUUID()
 
-/** Writes an app directory from file contents and packs it. `{{sdk}}` in sources becomes the SDK path. */
+/**
+ * Writes an app directory from file contents and packs it. `{{sdk}}` in sources becomes the SDK path.
+ * The archive is deleted when the calling test or beforeAll hook ends, so read or publish it there.
+ */
 export async function buildRelease(files: Record<string, string>, label?: string) {
   const directory = await mkdtemp(join(tmpdir(), 'monoripper-app-'))
   try {
@@ -17,9 +22,19 @@ export async function buildRelease(files: Record<string, string>, label?: string
     }
     await mkdir(join(directory, 'node_modules'), { recursive: true })
     await symlink(join(import.meta.dir, '../../node_modules/elysia'), join(directory, 'node_modules/elysia'))
-    const out = join(await mkdtemp(join(tmpdir(), 'monoripper-release-')), 'release.tar.gz')
+    const output = await mkdtemp(join(tmpdir(), 'monoripper-release-'))
+    afterAll(() => rm(output, { recursive: true, force: true })) // Bun runs a hook added inside a test or hook when that one ends.
+    const out = join(output, 'release.tar.gz')
     return await pack({ app: join(directory, 'app.ts'), out, ...(label ? { label } : {}) })
   } finally { await rm(directory, { recursive: true, force: true }) }
+}
+
+/** The same release under another label, and so another digest, without running the bundler again. */
+export function relabel(archive: Uint8Array, label: string): Uint8Array<ArrayBuffer> {
+  const files = readArchive(archive)
+  const manifest = { ...JSON.parse(new TextDecoder().decode(files.get('manifest.json')!.data)), label }
+  files.set('manifest.json', { path: 'manifest.json', data: new TextEncoder().encode(JSON.stringify(manifest)) })
+  return createArchive([...files.values()])
 }
 
 /** An app whose responses carry `version`; `broken` contexts fail startup, `paths` moves ownership, `extra` adds a context. */

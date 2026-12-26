@@ -119,7 +119,7 @@ async function listFiles(directory: string, base = directory): Promise<string[]>
  * Bundles every context and resource entry with shared chunks into a deterministic archive. Elysia, when imported, and the
  * Monoripper SDK stay external and are supplied by the runtime; any other import must be bundled or be a Bun/Node builtin.
  */
-export async function pack(options: { app: string; out: string; label?: string }): Promise<PackResult> {
+export async function pack(options: { app: string; out: string; label?: string; /** Stops the bundler and removes temporary files. */ signal?: AbortSignal }): Promise<PackResult> {
   const { loadApp } = await import('./config')
   const { checkApp } = await import('./check')
   const { app, root } = await loadApp(options.app)
@@ -133,22 +133,24 @@ export async function pack(options: { app: string; out: string; label?: string }
   const stage = await mkdtemp(join(tmpdir(), 'monoripper-pack-'))
   try {
     const script = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './pack-build.ts' : './pack-build.js', import.meta.url))
-    const child = Bun.spawn([process.execPath, script], { cwd: root, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    const child = Bun.spawn([process.execPath, '--no-env-file', script], { cwd: root, env: { ...process.env, NODE_ENV: 'production' }, // NODE_ENV selects Bun's JSX runtime.
+      stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', ...(options.signal ? { signal: options.signal } : {}) })
     child.stdin.write(JSON.stringify({ entrypoints: [...sources.keys()], outdir: join(stage, 'out'), external: shared.flatMap(name => [name, `${name}/*`]),
       sdkEntries: [...sdkEntries], sdkExports }))
     await child.stdin.end()
     const [output, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    if (options.signal?.aborted) fail('PACK_CANCELLED', 'Packing was cancelled')
     let build: { success: boolean; logs: string[]; metafile?: unknown }
     try { build = JSON.parse(output.trim().split('\n').at(-1) ?? '') } catch { return fail('PACK_FAILED', `Bundler failed (${code}): ${errors.trim().slice(0, 2000)}`) }
     if (!build.success) fail('PACK_FAILED', build.logs.join('\n'))
     const cwd = root
-    type Imports = { imports: { path: string; external?: boolean }[] }
+    type Imports = { imports: { path: string; kind?: string; external?: boolean }[] }
     const metafile = build.metafile as { inputs: Record<string, Imports>; outputs: Record<string, Imports & { entryPoint?: string }> } | undefined
     if (!metafile) return fail('PACK_FAILED', 'Bun did not produce build metadata')
     let importsElysia = false
     for (const [file, input] of Object.entries(metafile.inputs)) {
       for (const item of input.imports) {
-        if (!item.external || sdkEntries.has(resolve(cwd, dirname(file), item.path)) || sdkEntries.has(resolve(cwd, dirname(file), (item as { original?: string }).original ?? ''))) continue
+        if (!item.external || item.kind === 'require-resolve' || sdkEntries.has(resolve(cwd, dirname(file), item.path)) || sdkEntries.has(resolve(cwd, dirname(file), (item as { original?: string }).original ?? ''))) continue
         const bare = item.path.startsWith('@') ? item.path.split('/').slice(0, 2).join('/') : item.path.split('/')[0]!
         if (bare === 'elysia') importsElysia = true
         if (!shared.includes(bare) && !isBuiltin(item.path) && !item.path.startsWith('bun:') && item.path !== 'bun') {

@@ -145,3 +145,47 @@ export default defineContext({ create: ({ serve }) => serve({ routes: { '/a/:nam
     await rm(work, { recursive: true, force: true })
   }
 }, 30_000)
+
+test('the digest and content do not depend on NODE_ENV, .env or the checkout path', async () => {
+  const work = await mkdtemp(join(tmpdir(), 'monoripper-pack-env-'))
+  const files = {
+    'app.ts': `export default { project: 'env', contexts: { a: { entry: './a.tsx', owns: [{ method: '*', path: '/a/*' }] } } }\n`,
+    'a.tsx': `import paths from 'fixture-cjs'
+import { dirname } from 'node:path'
+const view = <p>hi</p>
+export default { create: ({ app }) => app.get('/a/info', () => ({ paths, view, own: __dirname, file: __filename, parent: dirname(__filename), env: process.env.NODE_ENV })) }
+`,
+    'tsconfig.json': JSON.stringify({ compilerOptions: { jsx: 'react-jsx' } }),
+    '.env': 'NODE_ENV=production\n',
+    'node_modules/fixture-cjs/package.json': JSON.stringify({ name: 'fixture-cjs', main: 'index.js' }),
+    'node_modules/fixture-cjs/index.js': `module.exports = { dir: __dirname, lazy: String(() => require.resolve('./other.js')) }\n`,
+    'node_modules/fixture-cjs/other.js': '',
+    'node_modules/react/package.json': JSON.stringify({ name: 'react' }),
+    'node_modules/react/jsx-runtime.js': `exports.jsx = () => 'production-jsx'\n`,
+    'node_modules/react/jsx-dev-runtime.js': `exports.jsxDEV = () => 'development-jsx'\n`,
+  }
+  let runtime: Awaited<ReturnType<typeof monoripper.serve>> | undefined
+  try {
+    const digests = []
+    for (const [index, mode] of ['development', 'production', 'test', undefined].entries()) {
+      const root = join(work, `${'nested/'.repeat(index)}checkout`)
+      await writeApp(root, files)
+      if (!mode) await rm(join(root, '.env'))
+      const env: Record<string, string | undefined> = { ...process.env, NODE_ENV: mode }
+      if (!mode) delete env.NODE_ENV
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, '../../src/cli.ts'), 'pack', '--app', join(root, 'app.ts'), '--out', join(work, `${index}.tar.gz`)], { env, stdout: 'pipe', stderr: 'inherit' })
+      digests.push(JSON.parse(await new Response(child.stdout).text()).digest)
+    }
+    expect(new Set(digests).size).toBe(1)
+    const { files: packed } = inspectRelease(new Uint8Array(await readFile(join(work, '0.tar.gz'))))
+    expect(new TextDecoder().decode(Buffer.concat([...packed.values()].map(file => file.data)))).not.toContain(work)
+    runtime = await monoripper.serve({ release: join(work, '0.tar.gz'), root: work, initial: { a: { replicas: 1 } }, http: { port: 0 }, env: { NODE_ENV: 'staging' } })
+    const info = await fetch(new URL('/a/info', runtime.url)).then(response => response.json())
+    const release = join(work, '.monoripper/env/development/releases/env', digests[0].slice('sha256:'.length))
+    expect(info).toMatchObject({ view: 'production-jsx', env: 'staging', own: join(release, 'entries'), parent: join(release, 'entries') })
+    expect(info.paths.dir).toStartWith(release)
+  } finally {
+    await runtime?.stop()
+    await rm(work, { recursive: true, force: true })
+  }
+}, 30_000)

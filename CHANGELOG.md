@@ -25,6 +25,7 @@
   response 10 seconds each. At the connection limit, unauthorized connections are closed first.
 - The control client opens a new connection after a call got no answer before its deadline, so a dead connection no longer fails every later call.
   It repeats a call once when the server refused it unprocessed, and `close()` lets calls in flight finish on every supported Bun version.
+
 ### Cluster
 
 - **Breaking:** the heartbeat format changed. Upgrade the controller and all node agents together; the controller refuses older agents with 400.

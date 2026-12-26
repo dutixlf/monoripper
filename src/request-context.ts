@@ -3,7 +3,7 @@ import { MonoripperError, type ServiceFetchInit, type Services } from './definit
 export interface RequestContext {
   traceId: string
   requestId: string
-  /** Local epoch milliseconds after which the gateway gives up on this request. */
+  /** Local epoch milliseconds by which the gateway expects response headers; a response body may take longer. */
   deadline: number
   /** Calling context for `services.fetch` requests; absent for public ingress. */
   caller?: string
@@ -66,16 +66,18 @@ export const services: Services = {
       const headers = new Headers(rest.headers)
       for (const name of [...headers.keys()]) if (name.toLowerCase().startsWith('x-monoripper-')) headers.delete(name)
       headers.set('x-monoripper-services-token', token)
-      let timeout: AbortSignal | undefined
+      const late = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
       if (request) {
         const parent = requestContext(request)
         const remaining = Math.max(1, parent.deadline - Date.now())
         headers.set('x-monoripper-trace-id', parent.traceId)
         headers.set('x-monoripper-deadline-ms', String(remaining))
-        timeout = AbortSignal.timeout(remaining)
+        timer = setTimeout(() => late.abort(new DOMException('The operation timed out.', 'TimeoutError')), remaining)
       }
       if (claims) headers.set('x-monoripper-claims', JSON.stringify(claims))
-      const signal = rest.signal && timeout ? AbortSignal.any([rest.signal, timeout]) : rest.signal ?? timeout
-      return fetch(target, { ...rest, headers, redirect: 'manual', proxy: '', ...(signal ? { signal } : {}) })
+      const signal = rest.signal ? AbortSignal.any([rest.signal, late.signal]) : late.signal
+      // The deadline covers response headers; the gateway bounds the body. `timeout: false` lifts Bun's own 300 s limit.
+      try { return await fetch(target, { ...rest, headers, redirect: 'manual', proxy: '', signal, timeout: false } as BunFetchRequestInit) } finally { clearTimeout(timer) }
     },
 }

@@ -1,6 +1,8 @@
 import type { RuntimeOptions } from './definitions'
 import { MonoripperError } from './definitions'
 import { startWorker, websocketLimits, type ManagedWorker, type WorkerSource } from './process-worker'
+import { drainGraceMs } from './proxy'
+import { closeIdleConnections } from './upstream'
 import type { AssignmentSettings, Cluster } from './cluster'
 
 /** Owns processes and request leases; controller owns desired counts and serialization. */
@@ -159,15 +161,20 @@ export class WorkerPool {
   private async drain(worker: ManagedWorker) {
     worker.draining = true
     for (const socket of worker.sockets) socket.goAway()
-    const deadline = performance.now() + (this.options.lifecycle?.shutdownTimeoutMs ?? 10_000)
+    const timeout = this.options.lifecycle?.shutdownTimeoutMs ?? 10_000
+    const started = performance.now(), deadline = started + timeout
     const busy = () => (worker.inFlight > 0 || worker.sockets.size > 0) && !worker.exited
-    while (busy() && performance.now() < deadline) await Bun.sleep(5)
+    while (busy() && performance.now() < deadline) {
+      // Bodies had their chance to finish. End the rest here, so that an endless stream does not cost the replica its cleanup.
+      if (performance.now() - started >= drainGraceMs(timeout)) for (const stream of [...worker.streams]) stream.end()
+      await Bun.sleep(5)
+    }
     try {
       if (busy()) {
         await worker.kill()
-        throw new MonoripperError('SHUTDOWN_TIMEOUT', `${worker.context} still had active response bodies or WebSockets at shutdown deadline`)
+        throw new MonoripperError('SHUTDOWN_TIMEOUT', `${worker.context} still had unanswered requests or open WebSockets at shutdown deadline`)
       }
       await worker.stop(Math.max(1, Math.ceil(deadline - performance.now())))
-    } finally { this.workers = this.workers.filter(item => item !== worker) }
+    } finally { closeIdleConnections(worker.endpoint); this.workers = this.workers.filter(item => item !== worker) }
   }
 }

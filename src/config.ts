@@ -107,8 +107,8 @@ export function validateRuntimeConfig(config: Settings): void {
     if (config.logging.format !== undefined && !['text', 'json'].includes(config.logging.format)) throw new MonoripperError('INVALID_CONFIG', 'logging.format must be text or json')
   }
   if (config.lifecycle !== undefined) {
-    assertKeys(config.lifecycle, ['startupTimeoutMs', 'shutdownTimeoutMs', 'requestTimeoutMs'], 'lifecycle')
-    for (const [name, value] of Object.entries(config.lifecycle)) positive(value, `lifecycle.${name}`)
+    assertKeys(config.lifecycle, ['startupTimeoutMs', 'shutdownTimeoutMs', 'requestTimeoutMs', 'streamIdleTimeoutMs'], 'lifecycle')
+    for (const [name, value] of Object.entries(config.lifecycle)) positive(value, `lifecycle.${name}`, name === 'streamIdleTimeoutMs')
   }
   if (config.env !== undefined) {
     assertKeys(config.env, Object.keys(config.env ?? {}), 'env')

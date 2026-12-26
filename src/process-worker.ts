@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { MonoripperError, type AppDefinition, type RuntimeOptions } from './definitions'
 import type { WorkerSpec } from './worker'
+import type { OpenStream } from './proxy'
 import { logEvent, pipeLines, workerLine, writeLine } from './log'
 
 /** What a worker runs: the resolved app (source checkout or extracted release) and its working directory. */
@@ -23,6 +24,8 @@ export interface ManagedWorker {
   exited: boolean; draining: boolean; published: boolean; inFlight: number
   /** Relayed WebSockets; drain asks each to close with 1001 and waits until the set is empty. */
   sockets: Set<{ goAway(): void }>
+  /** Response bodies still being relayed; drain ends those that outlast its grace period. */
+  streams: Set<OpenStream>
   stop(timeoutMs?: number): Promise<void>
   kill(): Promise<void>
 }
@@ -81,7 +84,7 @@ export async function startWorker(context: string, source: WorkerSource, options
     }
   }
   const worker: ManagedWorker = { context, pid: child.pid, port: 0, token, ...(source.release ? { release: source.release } : {}),
-    node: 'local', id: randomBytes(16).toString('hex'), endpoint: { hostname: '127.0.0.1', port: 0, headers: { 'x-monoripper-token': token } }, servicesToken, exited: false, draining: false, published: false, inFlight: 0, sockets: new Set(),
+    node: 'local', id: randomBytes(16).toString('hex'), endpoint: { hostname: '127.0.0.1', port: 0, headers: { 'x-monoripper-token': token } }, servicesToken, exited: false, draining: false, published: false, inFlight: 0, sockets: new Set(), streams: new Set(),
     stop, async kill() { if (!worker.exited) child.kill('SIGKILL'); await exit } }
   const exit = child.exited.then(code => {
     worker.exited = true
@@ -97,7 +100,7 @@ export async function startWorker(context: string, source: WorkerSource, options
       if (worker.exited) return
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        try { child.send({ type: 'stop' }) } catch { child.kill('SIGTERM') }
+        try { child.send({ type: 'stop', timeoutMs }) } catch { child.kill('SIGTERM') }
         const result = await Promise.race([exit, new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), timeoutMs) })])
         if (result === 'timeout') { await worker.kill(); throw new MonoripperError('SHUTDOWN_TIMEOUT', `${context} exceeded shutdown timeout`) }
         if (result !== 0) throw new MonoripperError('CONTEXT_STOP_FAILED', `${context}: ${failMessage ?? `exit ${result}`}`)

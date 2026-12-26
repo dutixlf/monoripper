@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { MonoripperError, type AppDefinition, type ReleaseServeOptions, type RuntimeOptions, type ServeOptions } from './definitions'
-import { forwardingHeaders, leasedBody, publicError } from './http'
+import { forwardingHeaders, publicError } from './http'
+import { clientIdleSeconds, defaultStreamIdleTimeoutMs, proxy, type ClientConnection } from './proxy'
 import { validPath, validateApp } from './ownership'
 import { assertKeys, trustedProxyList, validateRuntimeConfig } from './config'
 import { clientAddress, isTrustedPeer, stripForwarding } from './client-ip'
@@ -45,6 +46,15 @@ function resolveApp(app: AppDefinition, root: string): AppDefinition {
     tsconfig: app.tsconfig ? resolve(root, app.tsconfig) : undefined,
   }
 }
+/**
+ * Closes the listener and every client connection. On Bun 1.3.13 a graceful stop() first would leave cut response bodies
+ * open until their timeout, and without one the promise can stay pending after a WebSocket closed; the sockets are closed by then.
+ */
+async function closeGateway(server: Bun.Server<WebSocketRelay>): Promise<void> {
+  await Promise.race([server.stop(true), Bun.sleep(200)])
+  server.unref()
+}
+const hostRule = /^(?:[a-z0-9._~-]*|\[[0-9a-f:.]+\])(?::\d{0,5})?$/i
 interface Envelope { traceId: string; deadlineMs: number; caller?: string; claims?: Record<string, string>; client?: string }
 type Bootstrap = { project: string; digest: string; archive?: Uint8Array }
 /** `<project>@sha256:<hex>`, a `release.json` written by publish, or a release archive. */
@@ -138,7 +148,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       cluster = new Cluster({ ...options.cluster, caFile: resolve(root, options.cluster.caFile),
         tls: { certFile: resolve(root, options.cluster.tls.certFile), keyFile: resolve(root, options.cluster.tls.keyFile) } },
         credential, { project: state.project, environment: state.environment },
-        (request, caller) => route(request, undefined, servicesEnvelope(request, caller)).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED')),
+        (request, caller, client) => route(request, undefined, servicesEnvelope(request, caller), client).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED')),
         () => controller.capacityChanged())
     } catch (error) { await store.close(); throw error } // For example an unreadable CA file: release the state lock.
   }
@@ -153,6 +163,8 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
   let stopPromise: Promise<void> | undefined
   const counters = new Map<string, number>()
   const requestTimeout = options.lifecycle?.requestTimeoutMs ?? 30_000
+  const streamIdleTimeout = options.lifecycle?.streamIdleTimeoutMs ?? defaultStreamIdleTimeoutMs
+  const maxRequestBytes = options.http?.maxRequestBodyBytes ?? 16 * 1024 * 1024
   const shutdownTimeout = options.lifecycle?.shutdownTimeoutMs ?? 10_000
   // Well inside the drain deadline, so an unanswered close cannot turn a drain into SHUTDOWN_TIMEOUT.
   const closeTimeout = Math.max(1, Math.min(Math.floor(shutdownTimeout / 2), 1000))
@@ -164,7 +176,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
    * Routes one request to a ready replica of its owning context. Public ingress passes a fresh envelope;
    * services.fetch passes the caller's validated trace, remaining deadline, identity and claims.
    */
-  async function route(request: Request, peer: string | undefined, envelope: Envelope, gateway?: Bun.Server<WebSocketRelay>): Promise<Response | undefined> {
+  async function route(request: Request, peer: string | undefined, envelope: Envelope, client: ClientConnection, gateway?: Bun.Server<WebSocketRelay>): Promise<Response | undefined> {
     const started = performance.now()
     let context = '' // Unowned requests have no context label value.
     const reject = (status: number, code: string) => { metrics.gatewayError(context, code); return publicError(status, code) }
@@ -173,6 +185,8 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       const upgrade = request.headers.get('upgrade')
       const websocket = upgrade?.trim().toLowerCase() === 'websocket'
       if (upgrade !== null && (!websocket || !gateway)) return reject(501, 'UPGRADE_NOT_SUPPORTED')
+      // Bun 1.3.13 builds request.url from the raw Host header, so a Host such as `x/admin?` would replace the path.
+      if (!hostRule.test(request.headers.get('host') ?? '')) return reject(400, 'INVALID_HOST')
       const url = new URL(request.url)
       if (!validPath(url.pathname)) return reject(400, 'INVALID_PATH')
       const owner = controller.owner(websocket ? 'GET' : request.method, url.pathname)
@@ -188,11 +202,10 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       counters.set(owner, (counter + 1) % ready.length)
       const worker = ready[counter % ready.length]!
       const { endpoint } = worker
-      url.protocol = endpoint.tls ? 'https:' : 'http:'; url.hostname = endpoint.hostname; url.port = String(endpoint.port)
       const headers = forwardingHeaders(request.headers, true)
       if (!isTrustedPeer(trusted, peer)) stripForwarding(headers)
-      const client = envelope.client ?? clientAddress(trusted, peer, request.headers)
-      if (client) headers.set('x-monoripper-client-ip', client)
+      const address = envelope.client ?? clientAddress(trusted, peer, request.headers)
+      if (address) headers.set('x-monoripper-client-ip', address)
       const budget = Math.max(1, Math.min(envelope.deadlineMs, requestTimeout))
       headers.set('x-monoripper-trace-id', envelope.traceId)
       headers.set('x-monoripper-request-id', crypto.randomUUID())
@@ -200,8 +213,9 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       if (envelope.caller) headers.set('x-monoripper-caller', envelope.caller)
       if (envelope.claims && Object.keys(envelope.claims).length) headers.set('x-monoripper-claims', JSON.stringify(envelope.claims))
       for (const [name, value] of Object.entries(endpoint.headers)) headers.set(name, value)
-      const deadline = AbortSignal.timeout(budget)
       if (websocket) {
+        const deadline = AbortSignal.timeout(budget)
+        client.timeout(0)
         handshakes++
         worker.inFlight++
         try {
@@ -222,24 +236,17 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
           return undefined
         } catch {
           return reject(deadline.aborted ? 504 : 502, deadline.aborted ? 'DEADLINE_EXCEEDED' : 'UPSTREAM_ERROR')
-        } finally { handshakes--; worker.inFlight-- }
+        } finally { handshakes--; worker.inFlight--; client.timeout(clientIdleSeconds) }
       }
-      worker.inFlight++
-      let released = false
-      const release = () => { if (!released) { released = true; worker.inFlight-- } }
-      try {
-        const response = await fetch(url, { method: request.method, headers,
-          body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
-          signal: AbortSignal.any([request.signal, deadline]), redirect: 'manual', decompress: false, proxy: '', ...(endpoint.tls ? { tls: { ...endpoint.tls } } : {}) })
-        return new Response(leasedBody(response.body, release), { status: response.status, statusText: response.statusText, headers: forwardingHeaders(response.headers) })
-      } catch {
-        release()
-        return reject(deadline.aborted ? 504 : 502, deadline.aborted ? 'DEADLINE_EXCEEDED' : 'UPSTREAM_ERROR')
-      }
+      const result = await proxy({ worker, client, timeoutMs: budget, idleTimeoutMs: streamIdleTimeout, maxRequestBytes, onCut: reason => metrics.bodyCut(owner, reason),
+        request: { method: request.method, target: url.pathname + url.search, headers, body: request.method === 'GET' || request.method === 'HEAD' ? null : request.body } })
+      return result instanceof Response ? result : reject(result.status, result.code)
     })()
     metrics.observe(context, request.method, response?.status ?? 101, (performance.now() - started) / 1000)
     return response
   }
+  const connection = (server: { timeout(request: Request, seconds: number): void }, request: Request): ClientConnection =>
+    ({ signal: request.signal, timeout: seconds => server.timeout(request, seconds) })
   /** Envelope of a services.fetch call, after the caller's credential was verified. */
   const servicesEnvelope = (request: Request, caller: { context: string }): Envelope => {
     const trace = request.headers.get('x-monoripper-trace-id') ?? ''
@@ -248,11 +255,11 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       caller: caller.context, claims: parseClaims(request.headers.get('x-monoripper-claims'), allowedClaims) }
   }
   // Loopback listener for services.fetch from this process's workers; each worker authenticates with its own credential.
-  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 30, maxRequestBodySize: options.http?.maxRequestBodyBytes ?? 16 * 1024 * 1024,
-    fetch(request) {
+  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: clientIdleSeconds, development: false, maxRequestBodySize: maxRequestBytes,
+    fetch(request, server) {
       const caller = pool.byServicesToken(request.headers.get('x-monoripper-services-token') ?? '')
       if (!caller) return publicError(401, 'UNAUTHENTICATED')
-      return route(request, undefined, servicesEnvelope(request, caller)).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED'))
+      return route(request, undefined, servicesEnvelope(request, caller), connection(server, request)).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED'))
     },
     error() { return publicError(500, 'INTERNAL_ERROR') } })
   controller.servicesUrl = services.url.href
@@ -266,7 +273,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
     assertStarting()
     server = Bun.serve<WebSocketRelay>({
       hostname: options.http?.host ?? '127.0.0.1', port: options.http?.port ?? 3000,
-      maxRequestBodySize: options.http?.maxRequestBodyBytes ?? 16 * 1024 * 1024, idleTimeout: 30,
+      maxRequestBodySize: maxRequestBytes, idleTimeout: clientIdleSeconds, development: false,
       websocket: {
         // The relay enforces maxMessageBytes with a clean 1009; Bun's own ceiling (abrupt 1006) is a backstop.
         maxPayloadLength: Math.min(limits.maxMessageBytes * 2, 0x7fffffff), idleTimeout: limits.idleTimeoutSeconds, sendPings: true, perMessageDeflate: false,
@@ -277,7 +284,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         close(ws, code, reason) { ws.data.clientClosed(code, reason) },
         drain(ws) { ws.data.clientDrained() },
       },
-      fetch: (request, gateway) => route(request, gateway.requestIP(request)?.address, { traceId: traceFrom(request.headers), deadlineMs: requestTimeout }, gateway),
+      fetch: (request, gateway) => route(request, gateway.requestIP(request)?.address, { traceId: traceFrom(request.headers), deadlineMs: requestTimeout }, connection(gateway, request), gateway),
       error() { return publicError(500, 'INTERNAL_ERROR') },
     })
     if (options.control) {
@@ -333,10 +340,8 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         stopping = true; control?.close(); controller.beginClose()
         for (const relay of relays) relay.goAway()
         stopPromise = (async () => {
-          // Bun 1.3.13: a graceful stop() never settles once the server has upgraded a WebSocket, and a forced
-          // stop() hangs after a server-initiated close unless a graceful stop() ran first. Keep this order.
-          gateway.stop(false).catch(() => {})
-          try { await controller.close() } finally { await gateway.stop(true); await adminServer?.stop(true); await services.stop(true); await cluster?.stop() }
+          // New requests get 503 while replicas drain.
+          try { await controller.close() } finally { await closeGateway(gateway); await adminServer?.stop(true); await services.stop(true); await cluster?.stop() }
         })()
         return stopPromise
       },
@@ -347,8 +352,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
     await admin?.stop(true)
     await services.stop(true)
     await cluster?.stop()
-    server?.stop(false).catch(() => {}) // Same Bun stop order as Runtime.stop().
-    await server?.stop(true)
+    if (server) await closeGateway(server)
     try { await controller.close() } catch (cleanupError) {
       if (error instanceof MonoripperError && error.code === 'SHUTTING_DOWN') throw cleanupError
       // Preserve startup failure; close always releases its writer lock.

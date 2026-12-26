@@ -12,6 +12,7 @@ export default defineContext({
         controller.enqueue(new TextEncoder().encode('last'))
         controller.close()
       } })))
+      .get('/api/never', () => new Promise<Response>(() => {}))
       .get('/api/hang', () => new Response(new ReadableStream({ start(controller) {
         controller.enqueue(new TextEncoder().encode('first'))
       } })))

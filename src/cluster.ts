@@ -5,6 +5,7 @@ import type { ManagedWorker } from './process-worker'
 import type { NodeStatus } from './control-types'
 import { incompatibility, type ReleaseCompatibility } from './release'
 import { publicError } from './http'
+import type { ClientConnection } from './proxy'
 
 /** Worker settings the controller sends with every assignment so all nodes behave alike. */
 export interface AssignmentSettings {
@@ -41,7 +42,7 @@ export class Cluster {
   private readonly expected: Buffer
   readonly heartbeatTimeoutMs: number
   constructor(private settings: Settings, private token: string, private scope: { project: string; environment: string },
-    private servicesCall: (request: Request, caller: { context: string }) => Promise<Response>, private onNodeReady: () => void = () => {}) {
+    private servicesCall: (request: Request, caller: { context: string }, client: ClientConnection) => Promise<Response>, private onNodeReady: () => void = () => {}) {
     this.ca = readFileSync(settings.caFile, 'utf8')
     this.expected = Buffer.from(token)
     this.heartbeatTimeoutMs = settings.heartbeatTimeoutMs ?? 5000
@@ -53,7 +54,7 @@ export class Cluster {
     this.server = Bun.serve({
       hostname: this.settings.host ?? '127.0.0.1', port: this.settings.port ?? 0, idleTimeout: 60,
       tls: { cert: readFileSync(this.settings.tls.certFile, 'utf8'), key: readFileSync(this.settings.tls.keyFile, 'utf8') },
-      fetch: request => this.handle(request),
+      fetch: (request, server) => this.handle(request, server),
       error() { return publicError(500, 'INTERNAL_ERROR') },
     })
     this.timer = setInterval(() => this.expire(), Math.max(50, Math.floor(this.heartbeatTimeoutMs / 4)))
@@ -124,7 +125,7 @@ export class Cluster {
       context, pid: result.pid!, port: Number(node.url.port), token: '', release, node: nodeId, id, servicesToken: '',
       endpoint: { hostname: node.url.hostname.replace(/^\[(.*)\]$/, '$1'), port: Number(node.url.port), tls: { ca: this.ca },
         headers: { 'x-monoripper-cluster-token': this.token, 'x-monoripper-worker': id } },
-      exited: false, draining: false, published: false, inFlight: 0, sockets: new Set(),
+      exited: false, draining: false, published: false, inFlight: 0, sockets: new Set(), streams: new Set(),
       stop: async timeoutMs => {
         if (lost) return
         // A node that left or missed heartbeats cannot confirm a stop; reconciliation stops the process when it returns.
@@ -149,7 +150,7 @@ export class Cluster {
     return worker
   }
 
-  private async handle(request: Request): Promise<Response> {
+  private async handle(request: Request, server: Bun.Server<undefined>): Promise<Response> {
     if (!this.authorized(request)) return publicError(401, 'UNAUTHENTICATED')
     const url = new URL(request.url)
     if (url.pathname === '/v1/nodes/heartbeat' && request.method === 'POST') {
@@ -173,7 +174,7 @@ export class Cluster {
       const caller = node?.healthy ? node.workers.get(request.headers.get('x-monoripper-caller-worker') ?? '')?.worker : undefined
       if (!caller || caller.exited) return publicError(401, 'UNAUTHENTICATED')
       const target = new URL(url.pathname.slice('/v1/services'.length) + url.search, 'http://services.local')
-      return this.servicesCall(new Request(target, request), caller)
+      return this.servicesCall(new Request(target, request), caller, { signal: request.signal, timeout: seconds => server.timeout(request, seconds) })
     }
     return publicError(404, 'NOT_FOUND')
   }

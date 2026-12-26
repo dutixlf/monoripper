@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { validateRuntimeConfig } from '../../src/config'
 import { loadConfig } from '../../src/index'
 
 test('configurations are local, entries resolve against manifest, overrides do not mutate defaults', async () => {
@@ -49,4 +50,11 @@ test('websocket limits are validated', async () => {
       await expect(loadConfig(join(root, `invalid-${index}.ts`))).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
     }
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('streamIdleTimeoutMs accepts 0, the other lifecycle limits do not', () => {
+  expect(() => validateRuntimeConfig({ initial: {}, lifecycle: { streamIdleTimeoutMs: 0 } })).not.toThrow()
+  for (const lifecycle of [{ streamIdleTimeoutMs: -1 }, { streamIdleTimeoutMs: 1.5 }, { requestTimeoutMs: 0 }]) {
+    expect(() => validateRuntimeConfig({ initial: {}, lifecycle })).toThrow('Invalid lifecycle')
+  }
 })

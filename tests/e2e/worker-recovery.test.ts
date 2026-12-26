@@ -48,17 +48,18 @@ test('runtime shutdown preserves an active finite response body', async () => {
   await stopping
 })
 
-test('drain deadline kills a stuck body but never re-enables a disabled context', async () => {
-  const runtime = await monoripper.serve({ app, root, initial: { api: { replicas: 1 } }, http: { port: 0 }, lifecycle: { shutdownTimeoutMs: 100, requestTimeoutMs: 1000 } })
+test('drain deadline kills a replica with an unanswered request but never re-enables a disabled context', async () => {
+  const runtime = await monoripper.serve({ app, root, initial: { api: { replicas: 1 } }, http: { port: 0 }, admin: { port: 0 }, lifecycle: { shutdownTimeoutMs: 100, requestTimeoutMs: 5000 } })
   try {
-    const response = await fetch(new URL('/api/hang', runtime.url))
-    const body = response.text().catch(() => 'aborted')
+    const pending = fetch(new URL('/api/never', runtime.url)).then(r => r.status, () => 0)
+    // The request holds its lease once the replica counts as busy.
+    await until(async () => (await fetch(new URL('/-/metrics', runtime.adminUrl!)).then(r => r.text())).includes('monoripper_http_in_flight{context="api"} 1\n'))
     const operation = await runtime.setContext(change(runtime, 'api', 0))
     const result = await runtime.waitOperation(operation.id)
     expect(result.phase).toBe('failed')
     expect(result.error?.code).toBe('SHUTDOWN_TIMEOUT')
     expect(runtime.getStatus().contexts.find(context => context.name === 'api')?.desiredReplicas).toBe(0)
     expect(runtime.status()).toHaveLength(0)
-    await body
+    expect(await pending).toBe(502)
   } finally { await runtime.stop() }
 })

@@ -93,7 +93,7 @@ export default defineConfig({
   app: './monoripper.app.ts',
   initial: { user: { replicas: 2 } },
   http: { host: '127.0.0.1', port: 3000, maxRequestBodyBytes: 1048576 },
-  lifecycle: { startupTimeoutMs: 15000, shutdownTimeoutMs: 10000, requestTimeoutMs: 30000 },
+  lifecycle: { startupTimeoutMs: 15000, shutdownTimeoutMs: 10000, requestTimeoutMs: 30000, streamIdleTimeoutMs: 300000 },
 })
 ```
 
@@ -168,7 +168,9 @@ Crashed replicas are replaced automatically. Defaults: `recovery: { maxRestarts:
 - `maxRestarts: 0` disables automatic recovery. Missing replicas then stay down, with `RESTART_BUDGET_EXHAUSTED` in status, until an operator operation or a restart.
 
 Desired count does not silently decrease.
-Scale-down first removes replicas from routing, waits for body completion, and closes resources. Deadline expiration forcibly terminates the process and records an operation error.
+Scale-down first removes replicas from routing, lets requests and response bodies finish, and closes resources.
+Bodies still open after `shutdownTimeoutMs` minus a reserve (half of it, at most 2 s) are ended by the gateway, so an endless stream costs neither the
+replica its cleanup nor the operation its success. A request that has no response headers at the deadline forcibly terminates the process and records an operation error.
 Failed growth preserves old replicas and rolls back desired count. Failed disable cleanup does not re-enable the context.
 Controller crashes can interrupt ingress. Long jobs/exactly-once are not guaranteed. Workers enforce their own cleanup limit after parent loss.
 Cold startup remains fail-fast. If a saved context cannot start, control is not listening yet. Repair the dependency/state first, then restart the runtime.
@@ -202,7 +204,18 @@ Elysia middleware, validation, status, query, cookies, redirects, and compressed
 The gateway does not follow redirects or retry requests after upstream errors.
 External clients cannot supply internal headers or hop-by-hop headers.
 Workers listen on loopback and also require a random internal credential.
-Failures before response headers return a safe 502/504. After the body starts, a timeout aborts the stream without changing the sent status.
+Failures before response headers return a safe 502/504. The gateway never sends a request to a replica twice.
+
+- `lifecycle.requestTimeoutMs` (default 30000) bounds the time from the request to the response headers, then 504. It includes a request body the handler waits for,
+  so a client that sends slowly cannot hold a replica longer. Raise it for large uploads over slow links. No other timeout applies before the headers.
+- `lifecycle.streamIdleTimeoutMs` (default 300000, 0 disables it) bounds silence of the response body: it is cut when, for that long, the replica sent no byte
+  and the client took none. There is no limit on the total length. A slow client that keeps reading is not cut; one that stops reading is.
+  Server-Sent Events should send a comment line more often than this and than the idle timeout of any proxy in front.
+- A body that ends early (replica died, silence, drain) never ends like a complete one: the client connection closes without the final chunk.
+  `monoripper_http_bodies_cut_total{context,reason}` counts them; `reason` is `client`, `upstream_lost`, `idle` or `going_away`.
+- A client connection without a request in progress closes after 30 s.
+- On Bun 1.3 two things are weaker, because of Bun's HTTP server: a cut connection closes up to 4 s late, and a body is read
+  from the replica at full speed whatever the client reads. A slow client then costs the gateway the unread part of the body in memory, and a client that stopped reading is not noticed.
 
 Unhandled exceptions return a safe 500. Application error handlers are preserved.
 For detailed errors, supply an `onDiagnostic(event)` callback to programmatic `serve`.
@@ -266,7 +279,7 @@ http: { websocket: { maxMessageBytes: 1048576, maxConnections: 1024, idleTimeout
 The replica-side client passes the [Autobahn TestSuite](https://github.com/crossbario/autobahn-testsuite) (301 cases, compression excluded): `nix shell nixpkgs#podman -c bun run test:autobahn` (opt-in, needs rootless Podman, pinned image digest).
 `tests/compat/bun-websocket.test.ts` and `bun-http.test.ts` hold canaries for the Bun behaviour that Monoripper works around, with the release that changed it; a failing canary after a Bun upgrade names the workaround to revisit.
 
-Streaming HTTP responses, including Server-Sent Events, pass through without buffering. They are ordinary requests: `lifecycle.requestTimeoutMs` still bounds the whole response, so use WebSockets for connections that stay open.
+Streaming HTTP responses, including Server-Sent Events, pass through as they are produced. See [HTTP and errors](#http-and-errors) for their limits. A drain ends streams that stay open, so clients must reconnect.
 
 ## Checks and build
 
@@ -393,7 +406,7 @@ export default defineContext({
 ```
 
 `services.fetch` goes through the gateway with the caller's trace and remaining deadline, routes by ownership (unknown paths 404),
-sets `caller` to the calling context, and passes only claim names listed in `services: { claims: ['sub', 'tenant'] }`. It works across nodes.
+sets `caller` to the calling context. The deadline covers the response headers; the body may take longer. It passes only claim names listed in `services: { claims: ['sub', 'tenant'] }`. It works across nodes.
 Claims are only as trustworthy as the calling context's authentication.
 
 ## Autoscaling
@@ -480,13 +493,13 @@ For trusted peers it keeps them and walks `X-Forwarded-For` from the right to th
 Contexts read the result with `requestClientAddress(request)`. Clients cannot supply its internal header.
 
 `logging.format: 'json'` pipes worker stdout/stderr. JSON object lines gain `context` and `worker` fields; other lines become `{time, level, msg, context, worker}`.
-Lines are bounded to 16 KiB. Runtime events (`worker_ready`, `worker_exited`, `diagnostic` codes) are JSON with `component: "monoripper"`.
+Lines are bounded to 16 KiB. If the consumer of the runtime's output stalls, lines beyond 8 MiB of backlog are dropped and counted in a `log_lines_dropped` event. Runtime events (`worker_ready`, `worker_exited`, `diagnostic` codes) are JSON with `component: "monoripper"`.
 Monoripper never writes access logs or diagnostic messages to the log stream. The default `text` format inherits worker output unchanged.
 
 ## Limitations
 
 Controller and ingress HA, cross-replica WebSocket fan-out, incremental surge rollouts, automatic rollback on error rates and automatic registry cleanup are absent.
-HTTP streams stay bounded by the request timeout. Persistence saves desired state, not JS heaps or active requests.
+Persistence saves desired state, not JS heaps or active requests.
 The HTTP port does not provide authentication. Contexts must implement business auth. Public services also need a standard TLS ingress.
 Replicas share container or node limits. Exactly-once guarantees, strict singletons during partitions and isolation of untrusted code are not provided.
 One cluster credential is shared by the controller and all agents ([ADR 0003](specs/adr/0003-cluster-trust.md)).

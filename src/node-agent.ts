@@ -9,7 +9,8 @@ import { collectReleases, ReleaseCache } from './release-cache'
 import { runtimeCompatibility } from './release'
 import { registryBase, validToken } from './registry-client'
 import { bypassProxyForLoopback } from './loopback'
-import { forwardingHeaders, leasedBody, publicError, stripHopByHop } from './http'
+import { publicError, stripHopByHop } from './http'
+import { proxy as relayRequest } from './proxy'
 import { startWorker, websocketLimits, type ManagedWorker } from './process-worker'
 import { connectWebSocket, type WebSocketRelay } from './websocket'
 import type { AssignmentSettings, Heartbeat } from './cluster'
@@ -38,6 +39,7 @@ export interface NodeConfig {
 export interface NodeAgent { readonly url: URL; stop(): Promise<void> }
 
 const fail: (message: string) => never = message => { throw new MonoripperError('INVALID_CONFIG', message) }
+const maxProxiedBytes = 256 * 1024 * 1024
 const env = /^[A-Za-z_][A-Za-z0-9_]*$/
 export function validateNodeConfig(config: NodeConfig): void {
   assertKeys(config, ['id', 'project', 'environment', 'controller', 'listen', 'advertise', 'registry', 'dataDir', 'capacity', 'heartbeatMs', 'http', 'logging', 'env'], 'node')
@@ -117,7 +119,9 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   }
 
   // Loopback listener for services.fetch from this node's workers, relayed to the controller with the caller's identity.
-  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 30, async fetch(request) {
+  const controllerUrl = new URL(config.controller.url)
+  const controllerPeer = { endpoint: { hostname: controllerUrl.hostname.replace(/^\[(.*)\]$/, '$1'), port: Number(controllerUrl.port || 443), tls: { ca: controllerCa }, headers: {} }, inFlight: 0, streams: new Set<never>() }
+  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 30, maxRequestBodySize: maxProxiedBytes, async fetch(request, server) {
     const supplied = request.headers.get('x-monoripper-services-token') ?? ''
     const caller = supplied ? [...workers.entries()].find(([, item]) => item.worker.servicesToken === supplied && !item.worker.exited) : undefined
     if (!caller) return publicError(401, 'UNAUTHENTICATED')
@@ -125,11 +129,12 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
     const headers = stripHopByHop(new Headers(request.headers))
     headers.delete('host'); headers.delete('x-monoripper-services-token')
     headers.set('x-monoripper-cluster-token', token); headers.set('x-monoripper-node', config.id); headers.set('x-monoripper-caller-worker', caller[0])
-    try {
-      const response = await fetch(new URL('/v1/services' + url.pathname + url.search, config.controller.url), { method: request.method, headers,
-        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body, signal: request.signal, redirect: 'manual', proxy: '', tls: { ca: controllerCa } })
-      return new Response(response.body, { status: response.status, statusText: response.statusText, headers: forwardingHeaders(response.headers) })
-    } catch { return publicError(502, 'UPSTREAM_ERROR') }
+    // The controller enforces the deadline and the body idle limit; this timer only covers a controller that stopped answering.
+    const budget = Number(request.headers.get('x-monoripper-deadline-ms'))
+    const result = await relayRequest({ worker: controllerPeer, client: { signal: request.signal, timeout: seconds => server.timeout(request, seconds) },
+      request: { method: request.method, target: '/v1/services' + url.pathname + url.search, headers, body: request.method === 'GET' || request.method === 'HEAD' ? null : request.body },
+      timeoutMs: Number.isSafeInteger(budget) && budget > 0 ? Math.min(budget + 1000, 0x7fffffff) : 0x7fffffff, idleTimeoutMs: 0, maxRequestBytes: maxProxiedBytes })
+    return result instanceof Response ? result : publicError(result.status, result.code)
   } })
 
   async function start(request: Request): Promise<Response> {
@@ -189,8 +194,10 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
     headers.delete('host'); headers.delete('x-monoripper-cluster-token'); headers.delete('x-monoripper-worker')
     headers.set('x-monoripper-token', worker.token)
     const budget = Number(request.headers.get('x-monoripper-deadline-ms'))
-    const deadline = AbortSignal.timeout(Number.isSafeInteger(budget) && budget > 0 ? budget : 30_000)
+    const timeoutMs = Number.isSafeInteger(budget) && budget > 0 ? Math.min(budget, 0x7fffffff) : 30_000
     if (request.headers.get('upgrade')?.trim().toLowerCase() === 'websocket') {
+      const deadline = AbortSignal.timeout(timeoutMs)
+      server.timeout(request, 0)
       try {
         const result = await connectWebSocket({ port: worker.port, target: url.pathname + url.search, headers, signal: AbortSignal.any([request.signal, deadline]),
           maxMessageBytes: limits.maxMessageBytes, maxBufferedBytes: limits.maxBufferedBytes, closeTimeoutMs: 1000, idleTimeoutMs: limits.idleTimeoutSeconds * 1000 })
@@ -204,22 +211,15 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
         return undefined
       } catch { return publicError(deadline.aborted ? 504 : 502, deadline.aborted ? 'DEADLINE_EXCEEDED' : 'UPSTREAM_ERROR') }
     }
-    worker.inFlight++
-    let released = false
-    const release = () => { if (!released) { released = true; worker.inFlight-- } }
-    try {
-      const response = await fetch(`http://127.0.0.1:${worker.port}${url.pathname}${url.search}`, { method: request.method, headers,
-        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body, signal: AbortSignal.any([request.signal, deadline]),
-        redirect: 'manual', decompress: false, proxy: '' })
-      return new Response(leasedBody(response.body, release), { status: response.status, statusText: response.statusText, headers: forwardingHeaders(response.headers) })
-    } catch {
-      release()
-      return publicError(deadline.aborted ? 504 : 502, deadline.aborted ? 'DEADLINE_EXCEEDED' : 'UPSTREAM_ERROR')
-    }
+    // The gateway bounds a silent body and closes its connection, which ends the request here.
+    const result = await relayRequest({ worker, client: { signal: request.signal, timeout: seconds => server.timeout(request, seconds) },
+      request: { method: request.method, target: url.pathname + url.search, headers, body: request.method === 'GET' || request.method === 'HEAD' ? null : request.body },
+      timeoutMs, idleTimeoutMs: 0, maxRequestBytes: assigned.settings.maxRequestBodyBytes })
+    return result instanceof Response ? result : publicError(result.status, result.code)
   }
 
   const server = Bun.serve<WebSocketRelay>({
-    hostname: config.listen.host ?? '127.0.0.1', port: config.listen.port ?? 0, idleTimeout: 60, maxRequestBodySize: 256 * 1024 * 1024,
+    hostname: config.listen.host ?? '127.0.0.1', port: config.listen.port ?? 0, idleTimeout: 60, maxRequestBodySize: maxProxiedBytes,
     tls: { cert: readFileSync(config.listen.tls.certFile, 'utf8'), key: readFileSync(config.listen.tls.keyFile, 'utf8') },
     websocket: {
       maxPayloadLength: Math.min(limits.maxMessageBytes * 2, 0x7fffffff), idleTimeout: limits.idleTimeoutSeconds, sendPings: true, perMessageDeflate: false,

@@ -20,6 +20,8 @@ let stopHooks: (() => unknown)[] = []
 let stopping = false
 let started = false
 let disconnectTimeoutMs = 10_000
+/** Time the parent leaves for the whole stop. */
+let stopTimeoutMs = 10_000
 let stopPromise: Promise<void> | undefined
 const lifetime = new AbortController()
 const send = (message: object) => { if (process.connected) process.send?.(message) }
@@ -47,7 +49,8 @@ async function cleanup(): Promise<void> {
  */
 async function closeListener({ server, close }: Listener): Promise<void> {
   server.stop(false).catch(() => {})
-  const deadline = performance.now() + disconnectTimeoutMs
+  // A handler that never returns must leave time for stop hooks and resources.
+  const deadline = performance.now() + stopTimeoutMs - Math.min(stopTimeoutMs / 2, 1000)
   while (server.pendingRequests > 0 && performance.now() < deadline) await Bun.sleep(10)
   await Promise.race([close(), Bun.sleep(100)]) // The listener is already closed if this stays pending.
 }
@@ -70,7 +73,7 @@ const socketLimits = (spec: WorkerSpec) => ({ maxPayloadLength: spec.websocket.m
   perMessageDeflate: false, backpressureLimit: spec.websocket.maxBufferedBytes, closeOnBackpressureLimit: true })
 
 async function start(spec: WorkerSpec): Promise<void> {
-  disconnectTimeoutMs = spec.shutdownTimeoutMs ?? 10_000
+  disconnectTimeoutMs = stopTimeoutMs = spec.shutdownTimeoutMs ?? 10_000
   const declaration = spec.app.contexts[spec.context]!
   const values = new Map<string, unknown>()
   for (const name of declaration.resources ?? []) {
@@ -148,7 +151,7 @@ async function startElysia(spec: WorkerSpec, owns: Ownership[], app: AnyElysia):
   app.event.start = []
   app.event.stop = []
   // Limits only: Elysia merges its own .ws() dispatch handlers into this object.
-  app.listen({ hostname: '127.0.0.1', port: 0, maxRequestBodySize: spec.maxRequestBodyBytes, websocket: socketLimits(spec) as Bun.WebSocketHandler<unknown> })
+  app.listen({ hostname: '127.0.0.1', port: 0, idleTimeout: 0, maxRequestBodySize: spec.maxRequestBodyBytes, websocket: socketLimits(spec) as Bun.WebSocketHandler<unknown> })
   listener = { server: app.server!, close: () => app.stop(true) }
   for (const hook of startHooks) await hook.fn(app)
   return app.server!.port!
@@ -187,7 +190,8 @@ function startServe(spec: WorkerSpec, owns: Ownership[], handlers: BunServeHandl
     } else throw new Error(`Route outside ownership or unsupported: ALL ${path}`)
   }
   const server = Bun.serve({
-    hostname: '127.0.0.1', port: 0, development: false, maxRequestBodySize: spec.maxRequestBodyBytes,
+    // The gateway owns every timeout; Bun's 10 s default would cut slow handlers and close pooled connections.
+    hostname: '127.0.0.1', port: 0, idleTimeout: 0, development: false, maxRequestBodySize: spec.maxRequestBodyBytes,
     routes: table, fetch: guarded(fetch ?? (() => new Response('Not Found', { status: 404 }))),
     async error(this: Bun.Server<unknown>, failure: Bun.ErrorLike) {
       if (error) {
@@ -226,7 +230,11 @@ async function stopAndExit(): Promise<void> {
 
 process.on('message', async (message: unknown) => {
   if (!message || typeof message !== 'object' || !('type' in message)) return
-  if (message.type === 'stop') { await stopAndExit(); return }
+  if (message.type === 'stop') {
+    if ('timeoutMs' in message && typeof message.timeoutMs === 'number') stopTimeoutMs = message.timeoutMs
+    await stopAndExit()
+    return
+  }
   if (message.type !== 'start' || started || stopping || !('spec' in message)) return
   started = true
   try {

@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { forwardingHeaders } from './http'
+import { forwardingHeaders, headEnd, parseHead } from './http'
+import { openSocket } from './upstream'
 
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const maxHead = 16 * 1024
 const maxRejectedBody = 64 * 1024
 const encoder = new TextEncoder()
 const utf8 = new TextDecoder('utf-8', { fatal: true })
-const latin1 = new TextDecoder('latin1')
 const handshakeOnly = ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-accept']
 // An upgrade has no body; an interim 100 from the replica would otherwise read as a refusal.
 const bodyOnly = ['expect', 'content-length', 'transfer-encoding']
@@ -192,19 +192,10 @@ export async function connectWebSocket(options: ConnectOptions): Promise<{ relay
   const onHead = (socket: UpstreamSocket, chunk: Uint8Array) => {
     if (rejected) { rejected.chunks = concat(rejected.chunks, chunk); if (rejected.chunks.length >= rejected.length) finishRejected(); return }
     head = concat(head, chunk)
-    let end = -1
-    for (let index = 3; index < head.length; index++) if (head[index] === 10 && head[index - 1] === 13 && head[index - 2] === 10 && head[index - 3] === 13) { end = index - 3; break }
+    const end = headEnd(head)
     if (end < 0 ? head.length > maxHead : end > maxHead) { fail('Upstream handshake head too large'); return }
     if (end < 0) return
-    const [statusLine, ...lines] = latin1.decode(head.subarray(0, end)).split('\r\n')
-    const status = Number(/^HTTP\/1\.1 (\d{3})(?: |$)/.exec(statusLine ?? '')?.[1])
-    const headers = new Headers()
-    for (const line of lines) {
-      const colon = line.indexOf(':')
-      if (colon <= 0) throw new Error('Malformed upstream header')
-      headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim())
-    }
-    if (!(status >= 100 && status <= 599)) { fail('Malformed upstream status'); return }
+    const { status, headers } = parseHead(head.subarray(0, end))
     const rest = head.subarray(end + 4)
     if (status !== 101) {
       const declared = Number(headers.get('content-length'))
@@ -234,19 +225,16 @@ export async function connectWebSocket(options: ConnectOptions): Promise<{ relay
     // End-to-end request headers only: the client's key/extensions and body framing never reach the replica.
     for (const [name, value] of options.headers) if (!handshakeOnly.includes(name) && !bodyOnly.includes(name)) lines.push(`${name}: ${value}`)
     const request = lines.join('\r\n') + '\r\n\r\n'
-    // Written from open(): on a TLS socket, bytes written before the handshake completes are lost.
-    socketRef = await Bun.connect({ hostname, port: options.port, ...(options.tls ? { tls: { ...options.tls } } : {}), socket: {
-      open(socket) { socket.write(request) },
-      data(socket, chunk) {
+    const socket = await openSocket({ hostname, port: options.port, tls: options.tls }, {
+      data(chunk) {
         if (relay) { relay.receive(chunk); return }
         try { onHead(socket, chunk) } catch { fail('Malformed upstream handshake') }
       },
       drain() { relay?.flush() },
-      end(socket) { socket.end() },
       close() { if (relay) relay.lost(); else if (rejected) finishRejected(); else fail('Upstream closed during handshake') },
-      error() { if (relay) relay.lost(); else fail('Upstream error during handshake') },
-      connectError() { fail('Upstream connection failed') },
-    } })
+    }, options.signal)
+    socketRef = socket
+    socket.write(request)
     if (options.signal.aborted) abort()
     return await result
   } finally { options.signal.removeEventListener('abort', abort) }

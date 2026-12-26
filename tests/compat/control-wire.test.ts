@@ -5,11 +5,10 @@ import { join } from 'node:path'
 import { controlService, type ControlMethodName } from '../../src/control-protocol'
 import { connectGrpc, GrpcError, listenGrpc, status } from '../../src/grpc'
 import { decode, encode } from '../../src/protobuf'
+import { failure } from '../helpers/failure'
 import { referenceControlService as reference } from '../helpers/grpc-reference'
 
 const tls = join(import.meta.dir, '../fixtures/tls')
-// Settles a promise into its error without expect().rejects, which stalls node:http2 clients on Bun 1.4.
-const failure = (promise: Promise<unknown>) => promise.then(() => { throw new Error('Call unexpectedly succeeded') }, (error: unknown) => error as GrpcError)
 const withoutOneofMarkers = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutOneofMarkers)
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([key]) => !key.startsWith('_')).map(([key, item]) => [key, withoutOneofMarkers(item)]))
     : value

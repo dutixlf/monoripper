@@ -1,60 +1,10 @@
 ![Monoripper](assets/banner.svg)
 
-# Monoripper
-
-Your backend is one Bun process. A slow report blocks the event loop and logins get slow with it. A crash in one corner takes everything down. You need four copies of one endpoint and get four copies of the whole app, cron jobs included.
-
-Monoripper runs the parts of that app as separate processes behind the same port. The code stays in one repository and one package. Each part has its own replica count, restarts on its own and can be updated on its own. Parts are ordinary `Bun.serve()` handlers or Elysia apps.
+Monoripper runs the parts of one Bun app as separate processes behind one port. The code stays in one repository and one package. Each part has its own replica count, restarts on its own and can be updated on its own. Parts are ordinary `Bun.serve()` handlers or Elysia apps.
 
 > **Prototype, `0.2.0-prototype`.** The APIs will change and it is not ready for production. It runs on Linux with Bun 1.3.13. See [limitations](docs/limitations.md).
 
 [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Examples](#examples) · [Changelog](CHANGELOG.md)
-
-## A session
-
-The app has two contexts, `user` and `billing`. The output below is real; ports are changed and long lines are cut.
-
-Start two replicas of `user` and leave `billing` off:
-
-```console
-$ bunx monoripper serve --config monoripper.config.ts
-{"event":"listening","url":"http://127.0.0.1:3000/","workers":[{"context":"user","pid":2079668,...},{"context":"user","pid":2079694,...}]}
-```
-
-Requests alternate between the two processes. `billing` is known but not running, so it answers 503:
-
-```console
-$ curl http://127.0.0.1:3000/api/user/status
-{"context":"user","pid":2079668}
-$ curl http://127.0.0.1:3000/api/user/status
-{"context":"user","pid":2079694}
-$ curl http://127.0.0.1:3000/api/billing/status
-{"error":"CONTEXT_UNAVAILABLE"}
-```
-
-Turn it on without restarting anything:
-
-```console
-$ bunx monoripper scale --controller 127.0.0.1:50051 --project shop --context billing --replicas 1 --wait
-{"context":"billing","replicas":1,"revision":1,"phase":"succeeded",...}
-$ curl http://127.0.0.1:3000/api/billing/status
-{"context":"billing","pid":2079865}
-```
-
-Kill it, wait a second, and a new process has taken over:
-
-```console
-$ kill -9 2079865
-$ curl http://127.0.0.1:3000/api/billing/status
-{"context":"billing","pid":2079881}
-```
-
-Import one context from another and `check` refuses:
-
-```console
-$ bunx monoripper check --app monoripper.app.ts
-contexts/billing.ts:1:1 IMPORT_BOUNDARY_VIOLATION: billing cannot import user: ./user; move shared logic into a shared module
-```
 
 ## Quick start
 
@@ -104,6 +54,58 @@ curl http://127.0.0.1:3000/api/user/status
 With Elysia, return the app you are given: `create: ({ app }) => app.get('/api/user/status', () => ({ pid: process.pid }))`.
 
 [Getting started](docs/getting-started.md) continues from here: a second context, scaling, recovery and the import check.
+
+## Why
+
+Your backend is one Bun process. A slow report blocks the event loop and logins get slow with it. A crash in one corner takes everything down. You need four copies of one endpoint and get four copies of the whole app, cron jobs included.
+
+Split into contexts, the report blocks only its own process, a crash stays where it happened, and you scale the one endpoint that needs it.
+
+## A session
+
+The app has two contexts, `user` and `billing`. The output below is real; ports are changed and long lines are cut.
+
+Start two replicas of `user` and leave `billing` off:
+
+```console
+$ bunx monoripper serve --config monoripper.config.ts
+{"event":"listening","url":"http://127.0.0.1:3000/","workers":[{"context":"user","pid":2079668,...},{"context":"user","pid":2079694,...}]}
+```
+
+Requests alternate between the two processes. `billing` is known but not running, so it answers 503:
+
+```console
+$ curl http://127.0.0.1:3000/api/user/status
+{"context":"user","pid":2079668}
+$ curl http://127.0.0.1:3000/api/user/status
+{"context":"user","pid":2079694}
+$ curl http://127.0.0.1:3000/api/billing/status
+{"error":"CONTEXT_UNAVAILABLE"}
+```
+
+Turn it on without restarting anything:
+
+```console
+$ bunx monoripper scale --controller 127.0.0.1:50051 --project shop --context billing --replicas 1 --wait
+{"context":"billing","replicas":1,"revision":1,"phase":"succeeded",...}
+$ curl http://127.0.0.1:3000/api/billing/status
+{"context":"billing","pid":2079865}
+```
+
+Kill it, wait a second, and a new process has taken over:
+
+```console
+$ kill -9 2079865
+$ curl http://127.0.0.1:3000/api/billing/status
+{"context":"billing","pid":2079881}
+```
+
+Import one context from another and `check` refuses:
+
+```console
+$ bunx monoripper check --app monoripper.app.ts
+contexts/billing.ts:1:1 IMPORT_BOUNDARY_VIOLATION: billing cannot import user: ./user; move shared logic into a shared module
+```
 
 ## What it does
 

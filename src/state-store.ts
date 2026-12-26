@@ -54,6 +54,12 @@ function freeze<T>(value: T): T {
   return value
 }
 
+/** Names such as constructor and toString are valid. JSON.parse and structuredClone restore Object.prototype. */
+function contextMaps(snapshot: Snapshot) {
+  for (const map of [snapshot.desired, snapshot.releases, snapshot.serving, snapshot.lastGood, snapshot.autoscale]) Object.setPrototypeOf(map, null)
+  return snapshot
+}
+
 /** Drops the oldest surplus. The controller moves an operation to the end of the list when it finishes. */
 function trim(snapshot: Snapshot) {
   const surplus = { operator: -retainedOperations.operator, autoscaler: -retainedOperations.autoscaler }
@@ -156,7 +162,7 @@ export class StateStore {
       }
       const contexts = scope.contexts ?? Object.keys(scope.initialReleases ?? {})
       const initial: Snapshot = { schemaVersion: 2, project: scope.project, environment: scope.environment, revision: 0,
-        desired: Object.fromEntries(contexts.map(name => [name, scope.initial[name] ?? 0])),
+        desired: Object.fromEntries(contexts.map(name => [name, Object.hasOwn(scope.initial, name) ? scope.initial[name]! : 0])),
         // The bootstrap release is what new state serves, so it is also its first last-good release.
         releases: scope.contexts ? {} : { ...scope.initialReleases }, serving: scope.contexts ? {} : { ...scope.initialReleases }, lastGood: scope.contexts ? {} : { ...scope.initialReleases }, autoscale: {}, operations: [] }
       let loaded = initial
@@ -178,7 +184,7 @@ export class StateStore {
         // A controller killed in the middle of a write leaves its temporary file behind. The lock makes this process the only writer.
         for (const name of await readdir(scope.directory)) if (/^\.state-[a-f0-9-]{36}\.tmp$/.test(name)) await rm(join(scope.directory, name), { force: true })
       }
-      const store = new StateStore(scope, freeze(loaded), release)
+      const store = new StateStore(scope, freeze(contextMaps(loaded)), release)
       await store.persist(loaded)
       return store
     } catch (error) { await release?.(); throw error }
@@ -187,7 +193,7 @@ export class StateStore {
   /** The current snapshot without a copy. It is frozen; every update replaces it. */
   get current(): ReadonlySnapshot { return this.snapshot }
   /** A mutable deep copy. Its cost grows with the operation history; use `current` for frequent reads. */
-  read(): Snapshot { return structuredClone(this.snapshot) as Snapshot }
+  read(): Snapshot { return contextMaps(structuredClone(this.snapshot) as Snapshot) }
   get persistent(): boolean { return !!this.scope.directory }
 
   update<T>(change: (next: Snapshot) => T): Promise<T> {

@@ -316,14 +316,14 @@ export class Controller {
     if (this.source.kind === 'source') return structuredClone(this.source.app.contexts[context]!.owns)
     const loaded = await this.source.cache.ensure(this.store.current.project, release!)
     const spec = loaded.manifest.contexts[context]
-    if (!spec) throw new MonoripperError('RELEASE_CONTEXT_MISSING', `Release ${release} does not declare context ${context}`)
+    if (!spec || !Object.hasOwn(loaded.manifest.contexts, context)) throw new MonoripperError('RELEASE_CONTEXT_MISSING', `Release ${release} does not declare context ${context}`)
     return structuredClone(spec.owns)
   }
   private async workerSource(context: string, release: string | undefined): Promise<WorkerSource> {
     const services = this.servicesUrl ? { services: this.servicesUrl } : {}
     if (this.source.kind === 'source') return { app: this.source.app, cwd: this.source.root, ...services }
     const loaded = await this.source.cache.ensure(this.store.current.project, release!)
-    if (!loaded.manifest.contexts[context]) throw new MonoripperError('RELEASE_CONTEXT_MISSING', `Release ${release} does not declare context ${context}`)
+    if (!Object.hasOwn(loaded.manifest.contexts, context)) throw new MonoripperError('RELEASE_CONTEXT_MISSING', `Release ${release} does not declare context ${context}`)
     const cwd = join(this.source.workRoot, context)
     await mkdir(cwd, { recursive: true, mode: 0o700 })
     this.compatibility.set(context, loaded.manifest.compatibility)

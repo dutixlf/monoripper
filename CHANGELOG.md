@@ -4,6 +4,8 @@
 
 ### Control plane
 
+- Contexts named like Object properties (for example `constructor`) start and scale without inheriting phantom policies or release entries.
+
 - A failed replay no longer writes conflicting routes and blocks startup when another context has taken the previous release's routes.
 
 - Finished operations have bounded retention (last 1000 operator, last 100 autoscaler operations). Before, every change failed with `CAPACITY_EXCEEDED` after 10000 operations, permanently. Existing state files open and are trimmed.

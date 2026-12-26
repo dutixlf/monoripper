@@ -33,7 +33,7 @@ export type ProxyResult = Response | { status: number; code: FailureCode | 'DEAD
  * tests/compat/bun-http.test.ts holds the canary.
  */
 const streamErrorsReachClient = Bun.semver.satisfies(Bun.version, '>=1.4.0')
-const failureStatus = { UPSTREAM_ERROR: 502, CLIENT_CLOSED_REQUEST: 499, REQUEST_TOO_LARGE: 413 } as const
+const failureStatus = { UPSTREAM_ERROR: 502, CLIENT_CLOSED_REQUEST: 499, REQUEST_TOO_LARGE: 413, INVALID_REQUEST_BODY: 400 } as const
 
 /** How long a drain lets open bodies finish before it ends them; the rest is left for the replica's cleanup. */
 export const drainGraceMs = (shutdownTimeoutMs: number) => shutdownTimeoutMs - Math.min(shutdownTimeoutMs / 2, 2000)

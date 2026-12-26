@@ -45,7 +45,7 @@ export function openSocket(endpoint: Pick<Endpoint, 'hostname' | 'port' | 'tls'>
 
 export interface UpstreamRequest { method: string; target: string; headers: Headers; body: ReadableStream<Uint8Array> | null }
 export interface UpstreamHead { status: number; statusText: string; headers: Headers }
-export type FailureCode = 'UPSTREAM_ERROR' | 'CLIENT_CLOSED_REQUEST' | 'REQUEST_TOO_LARGE'
+export type FailureCode = 'UPSTREAM_ERROR' | 'CLIENT_CLOSED_REQUEST' | 'REQUEST_TOO_LARGE' | 'INVALID_REQUEST_BODY'
 export class UpstreamFailure extends Error { constructor(readonly code: FailureCode) { super(code) } }
 
 /** Idle connections per replica. They leave the pool as soon as they close, and the pool goes away with its endpoint. */
@@ -178,7 +178,9 @@ export class Exchange {
   /** Returns whether the replica received the whole body. */
   private async upload(connection: Connection, body: ReadableStream<Uint8Array>, chunked: boolean, head: Uint8Array): Promise<boolean> {
     const reader = this.uploading = body.getReader()
-    const declared = chunked ? -1 : Number(this.request.headers.get('content-length'))
+    const length = this.request.headers.get('content-length')
+    const declared = chunked ? -1 : Number(length)
+    if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(declared))) { this.fail('INVALID_REQUEST_BODY'); return false }
     let total = 0
     // A small body has usually arrived with its head: one write then carries both. A slow one must not delay the head.
     let unsent: Uint8Array | undefined = head
@@ -191,9 +193,15 @@ export class Exchange {
       try { next = await reader.read() } catch (error) {
         this.fail((error as Error)?.name === 'AbortError' ? 'CLIENT_CLOSED_REQUEST' : 'REQUEST_TOO_LARGE'); return false
       }
-      if (next.done) { sendHead(); await headWrite; if (chunked) await connection.write(encoder.encode('0\r\n\r\n')); return chunked || total === declared }
+      if (next.done) {
+        if (!chunked && total !== declared) { this.fail('INVALID_REQUEST_BODY'); return false }
+        sendHead(); await headWrite
+        if (chunked) await connection.write(encoder.encode('0\r\n\r\n'))
+        return true
+      }
       if (!next.value.length) continue
       total += next.value.length
+      if (!chunked && total > declared) { this.fail('INVALID_REQUEST_BODY'); return false }
       // Bun 1.3.13 does not apply maxRequestBodySize to a chunked body that is read as a stream.
       if (total > this.maxRequestBytes) { this.fail('REQUEST_TOO_LARGE'); return false }
       const parts: Uint8Array[] = chunked ? [encoder.encode(next.value.length.toString(16) + '\r\n'), next.value, crlf] : [next.value]

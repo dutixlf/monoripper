@@ -92,6 +92,15 @@ test('chunked bodies split at any byte, interim responses and close-delimited bo
   expect(log).toEqual(['1 GET /', '1 GET /close'])
 })
 
+test('an upload cannot send more bytes than declared or finish short', async () => {
+  const { endpoint } = await replica(socket => { socket.end(ok) })
+  for (const length of ['2', '5', '2, 4']) {
+    const headers = new Headers({ 'content-length': length })
+    const exchange = new Exchange(endpoint, { method: 'POST', target: '/', headers, body: new Blob(['abcd']).stream() }, 1000)
+    await expect(exchange.head, length).rejects.toMatchObject({ code: 'INVALID_REQUEST_BODY' })
+  }
+})
+
 test('conflicting response lengths and malformed chunk delimiters or trailers are not complete responses', async () => {
   const chunked = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n'
   for (const suffix of ['Content-Length: 9\r\n\r\n2\r\nok\r\n0\r\n\r\n', '\r\n2\nok\n0\n\n', '\r\n2\r\nok\r\n0\r\nno colon\r\n\r\n']) {

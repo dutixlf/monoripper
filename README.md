@@ -204,7 +204,8 @@ Elysia middleware, validation, status, query, cookies, redirects, and compressed
 The gateway does not follow redirects or retry requests after upstream errors.
 External clients cannot supply internal headers or hop-by-hop headers.
 Workers listen on loopback and also require a random internal credential.
-Failures before response headers return a safe 502/504. The gateway never sends a request to a replica twice.
+Upstream failures before response headers return a safe 502/504. The gateway never sends a request to a replica twice.
+If the gateway detects an invalid upload length before a response, it returns 400 INVALID_REQUEST_BODY.
 
 - `lifecycle.requestTimeoutMs` (default 30000) bounds the time from the request to the response headers, then 504. It includes a request body the handler waits for,
   so a client that sends slowly cannot hold a replica longer. Raise it for large uploads over slow links. No other timeout applies before the headers.

@@ -80,6 +80,31 @@ test('control calls bound time and response size and read chunked responses', as
   await expect(respond(`HTTP/1.1 200 OK\r\nContent-Length: 9000000\r\n\r\n${'x'.repeat(2 * 1024 * 1024)}`)).rejects.toThrow('too large')
 })
 
+test('a control call is sent once, whenever its connection dies', async () => {
+  // Bun 1.3 fetch() repeats a POST on a new connection when a reused one dies, even in the middle of the response.
+  for (const cut of ['', 'HTTP/1.1 201 Cr', 'HTTP/1.1 201 Created\r\nContent-Length: 20\r\n\r\n{"pid"']) {
+    let requests = 0, dying = false
+    const server = createServer({ cert: made.good.cert, key: made.good.key }, socket => {
+      socket.on('error', () => {})
+      socket.on('data', data => {
+        requests += data.toString('latin1').split('POST /').length - 1
+        if (!dying) socket.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}')
+        else if (cut) socket.write(cut, () => socket.destroy())
+        else socket.destroy()
+      })
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = server.address() as AddressInfo
+      expect(await call(port, made.ca)).toEqual({ status: 200, body: {} }) // Would leave a connection to reuse.
+      dying = true
+      await expect(call(port, made.ca)).rejects.toThrow('Control')
+      await Bun.sleep(100)
+      expect([cut, requests]).toEqual([cut, 2])
+    } finally { server.close() }
+  }
+})
+
 test('NODE_TLS_REJECT_UNAUTHORIZED=0 does not weaken any of these checks', async () => {
   const child = Bun.spawn([process.execPath, 'test', import.meta.path, '-t', 'the credential reaches only'], { env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, stdout: 'pipe', stderr: 'pipe' })
   const [out, error, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])

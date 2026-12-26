@@ -194,6 +194,24 @@ test('control requests are validated, and a bad stop cannot kill a replica', asy
   }
 })
 
+test('an assignment or a stop that arrives twice acts once', async () => {
+  const node = await agent(controller().url)
+  const id = crypto.randomUUID()
+  // Both arrive before the first replica is ready.
+  const both = await Promise.all([assign(node, id), assign(node, id)])
+  expect(both.map(item => item.status).sort()).toEqual([201, 409])
+  const { pid } = both.find(item => item.status === 201)!.body
+  const start = processStart(pid)
+  expect(await assign(node, id)).toMatchObject({ status: 409, body: { error: 'ALREADY_EXISTS' } })
+  expect((await (await call(node, '/v1/workers')).json() as { id: string; pid: number }[]).map(item => [item.id, item.pid])).toEqual([[id, pid]])
+  const children = (await Bun.file(`/proc/${process.pid}/task/${process.pid}/children`).text()).trim().split(' ').map(Number)
+  const workers = await Promise.all(children.map(async child => (await Bun.file(`/proc/${child}/cmdline`).text().catch(() => '')).includes('/src/worker.ts')))
+  expect(children.filter((_, index) => workers[index])).toEqual([pid])
+  const stops = await Promise.all([0, 1].map(async () => (await call(node, `/v1/workers/${id}/stop`, { method: 'POST', body: '{}' })).status))
+  expect(stops.every(status => status === 200 || status === 404)).toBe(true)
+  expect(sameProcessAlive(pid, start)).toBe(false)
+})
+
 test('a replica the controller does not count is stopped, once', async () => {
   let unwanted: string[] = []
   const master = controller({ heartbeat: () => ({ stop: unwanted, heartbeatTimeoutMs: 1000 }) })

@@ -113,6 +113,9 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
     // Release mode always persists: the cache and deployed digests must survive restarts.
     const directory = resolve(root, options.dataDir ?? `.monoripper/${bootstrap.project}/${environment}`)
     const cache = await ReleaseCache.open(join(directory, 'releases'), registry)
+    const cancelDownload = () => cache.cancel() // Bootstrap only; the controller cancels later downloads when it closes.
+    options.startupSignal?.addEventListener('abort', cancelDownload, { once: true })
+    if (options.startupSignal?.aborted) cache.cancel()
     const fresh = !existsSync(join(directory, 'state.json'))
     let initialReleases: Record<string, string> = {}
     if (fresh) {
@@ -121,6 +124,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       initialReleases = Object.fromEntries(Object.keys(loaded.manifest.contexts).map(name => [name, loaded.digest]))
     } else if (bootstrap.archive) await cache.importArchive(bootstrap.archive, bootstrap.project) // Keeps a bundled bootstrap usable offline.
     source = { kind: 'release', cache, workRoot: join(directory, 'work') }
+    options.startupSignal?.removeEventListener('abort', cancelDownload)
     store = await StateStore.open({ project: bootstrap.project, environment, directory, initial, initialReleases })
   }
   let controller: Controller

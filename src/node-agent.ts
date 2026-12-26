@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { MonoripperError, type RuntimeOptions } from './definitions'
 import { assertKeys } from './config'
-import { ReleaseCache } from './release-cache'
+import { collectReleases, ReleaseCache } from './release-cache'
 import { runtimeCompatibility } from './release'
 import { registryBase, validToken } from './registry-client'
 import { bypassProxyForLoopback } from './loopback'
@@ -104,6 +104,11 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   const maxReplicas = config.capacity?.maxReplicas ?? 64
   let generation = 0
   let starting = 0
+  /** Releases of assignments that are not in `workers` yet, by assignment id. */
+  const preparing = new Map<string, string>()
+  const collect = () => {
+    if (!stopping) void collectReleases(cache, config.project, () => [...preparing.values(), ...[...workers.values()].map(item => item.release)], config.logging?.format)
+  }
   let stopping = false
   const relays = new Set<WebSocketRelay>()
   const authorized = (request: Request) => {
@@ -137,6 +142,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
     if (stopping) return publicError(503, 'SHUTTING_DOWN')
     if (workers.size + starting >= maxReplicas) return publicError(507, 'CAPACITY_EXCEEDED')
     starting++
+    preparing.set(id, release)
     try {
       const loaded = await cache.ensure(config.project, release)
       if (!loaded.manifest.contexts[context]) return publicError(422, 'RELEASE_CONTEXT_MISSING')
@@ -155,7 +161,11 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
     } catch (error) {
       const code = error instanceof MonoripperError ? error.code : 'CONTEXT_START_FAILED'
       return publicError(code === 'RELEASE_NOT_FOUND' || code.startsWith('DOWNLOAD') || code.startsWith('REGISTRY') ? 503 : 500, code)
-    } finally { starting-- }
+    } finally {
+      starting--
+      preparing.delete(id)
+      collect()
+    }
   }
 
   async function stopWorker(id: string, timeoutMs?: number, force = false): Promise<Response> {
@@ -168,7 +178,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
       return Response.json({ id, stopped: true })
     } catch (error) {
       return publicError(500, error instanceof MonoripperError ? error.code : 'CONTEXT_STOP_FAILED')
-    } finally { workers.delete(id); generation++ }
+    } finally { workers.delete(id); generation++; collect() }
   }
 
   async function proxy(request: Request, server: Bun.Server<WebSocketRelay>, assigned: Assigned): Promise<Response | undefined> {
@@ -264,6 +274,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
       stopping = true
       clearTimeout(timer)
       abort.abort()
+      cache.cancel()
       for (const relay of relays) relay.goAway()
       await Promise.allSettled([...workers.keys()].map(id => stopWorker(id)))
       await fetch(new URL('/v1/nodes/leave', config.controller.url), { method: 'POST', body: JSON.stringify({ id: config.id, instance }), proxy: '', redirect: 'manual',

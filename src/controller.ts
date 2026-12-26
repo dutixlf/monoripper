@@ -10,7 +10,7 @@ import { isActive, totalReplicas, type Snapshot, type StateStore, type StoredOpe
 import { logEvent } from './log'
 import type { WorkerPool } from './worker-pool'
 import type { WorkerSource } from './process-worker'
-import type { ReleaseCache } from './release-cache'
+import { collectReleases, type ReleaseCache } from './release-cache'
 
 /** Source mode runs one resolved app from a checkout; release mode runs extracted releases from the cache. */
 export type ControllerSource = { kind: 'source'; app: AppDefinition; root: string } | { kind: 'release'; cache: ReleaseCache; workRoot: string }
@@ -100,6 +100,21 @@ export class Controller {
       // Replayed growth can roll back desired state without any old processes still alive.
       if (this.routing.has(context) && Object.hasOwn(this.store.current.desired, context)) await this.enqueue(context, () => this.coldScale(context))
     }
+    void this.collectReleases()
+  }
+  /**
+   * Bounds the release cache. Kept: everything the state refers to, what routes run on (it can be ahead of the state) and
+   * live workers. A starting worker runs the release of its context's active operation or route, so those cover it.
+   */
+  private async collectReleases() {
+    if (this.source.kind !== 'release' || this.closing || !this.store.healthy) return
+    await collectReleases(this.source.cache, this.store.current.project, () => {
+      const state = this.store.current
+      return [...Object.values(state.releases), ...Object.values(state.serving), ...Object.values(state.lastGood),
+        ...state.operations.filter(isActive).flatMap(operation => [operation.release, operation.previousRelease]),
+        ...[...this.routing.values()].map(route => route.release), ...this.pool.status().map(worker => worker.release)]
+        .filter(release => release !== undefined)
+    }, this.options.logging?.format)
   }
   /** With node agents, missing capacity at startup is not fatal: replicas are placed when nodes connect. */
   private async coldScale(context: string) {
@@ -261,6 +276,7 @@ export class Controller {
     for (const { retry, stable } of this.recoveries.values()) { clearTimeout(retry); clearTimeout(stable) }
     this.autoscaler.stop()
     this.pool.cancelStarts()
+    if (this.source.kind === 'release') this.source.cache.cancel()
   }
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise
@@ -377,6 +393,7 @@ export class Controller {
       // A replica died meanwhile and the operation did not replace it. At startup, coldScale starts the replicas instead.
       else if (!replay && this.pool.ready(context).length < desired) this.unexpectedExit(context)
     }
+    if (operation.release && !replay) await this.collectReleases()
   }
 
   private async execute(operation: StoredOperationView, replay: boolean) {

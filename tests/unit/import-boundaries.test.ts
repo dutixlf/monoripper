@@ -67,3 +67,39 @@ test('computed imports and unresolved local imports fail closed', async () => {
     expect(codes).toContain('UNRESOLVED_IMPORT')
   })
 })
+
+test('CommonJS loaders and JavaScript behind a declaration file cannot hide a dependency on a context', async () => {
+  for (const files of [
+    { 'user/index.ts': 'module.require("../billing/service")' },
+    { 'user/index.ts': 'import.meta.require("../billing/service")' },
+    { 'user/index.ts': 'import "../shared/x"', 'shared/x.js': 'export * from "../billing/service"', 'shared/x.d.ts': 'export const value: number' },
+    { 'user/index.ts': 'import "../shared/x.mjs"', 'shared/x.mjs': 'export * from "../billing/service"', 'shared/x.d.mts': 'export const value: number' },
+  ] as Record<string, string>[]) {
+    await fixture({ 'billing/service.ts': 'export const value=42', ...files }, root => {
+      expect(checkApp(app, { root }).map(error => error.code)).toEqual(['IMPORT_BOUNDARY_VIOLATION'])
+    })
+  }
+})
+
+test('a module resolves with its nearest tsconfig, as in Bun', async () => {
+  const paths = (target: string) => JSON.stringify({ compilerOptions: { paths: { '~/*': [target] } } })
+  await fixture({
+    'tsconfig.json': paths('./safe/*'), 'safe/service.ts': 'export const value=1', 'billing/service.ts': 'export const value=42',
+    'shared/tsconfig.json': JSON.stringify({ extends: './paths.json' }), 'shared/paths.json': paths('../billing/*'),
+    'shared/x.ts': 'export * from "~/service"', 'user/index.ts': 'import "../shared/x"; import "~/service"',
+  }, root => expect(checkApp(app, { root })).toEqual([expect.objectContaining({ code: 'IMPORT_BOUNDARY_VIOLATION', file: join(root, 'shared/x.ts') })]))
+})
+
+test('assets and packages resolve by the rules of the bundler, whatever tsc settings say', async () => {
+  await fixture({
+    'tsconfig.json': JSON.stringify({ compilerOptions: { module: 'nodenext', moduleResolution: 'nodenext', paths: { '@/*': ['./*'] } } }),
+    'package.json': '{"type":"module"}',
+    'user/index.ts': 'import "@/user/a.txt"; import "dep/data.txt"; import "lib"; import "./extensionless"',
+    'user/a.txt': 'a', 'user/extensionless.ts': 'export {}',
+    'node_modules/dep/package.json': '{"name":"dep"}', 'node_modules/dep/data.txt': 'x',
+    'node_modules/lib/package.json': '{"name":"lib","exports":{".":{"bun":"./index.ts"}}}', 'node_modules/lib/index.ts': 'export {}',
+  }, root => expect(checkApp(app, { root })).toEqual([]))
+  await fixture({
+    'tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./*'] } } }), 'user/index.ts': 'import "@/billing/a.txt"', 'billing/a.txt': 'a',
+  }, root => expect(checkApp(app, { root }).map(error => error.code)).toEqual(['IMPORT_BOUNDARY_VIOLATION']))
+})

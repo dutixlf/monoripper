@@ -57,6 +57,8 @@ async function trackWorkers() { for (const { pid } of (await controller.control.
 /** Wrong or silently truncated data. No fault excuses it: a broken transfer must surface as an error. */
 class Corrupt extends Error {}
 const intact = (condition: unknown, message: string) => { if (!condition) throw new Corrupt(message) }
+// Before 1.4.0 Bun's fetch repeats a request whose reused connection died and joins both bodies (see src/request-context.ts).
+const fetch = Bun.semver.satisfies(Bun.version, '>=1.4.0') ? globalThis.fetch : (url: string, init: RequestInit = {}) => globalThis.fetch(url, { ...init, keepalive: false })
 // Faults that may explain a failed request. A request is excused only if it overlaps one.
 const faults: { context: string; from: number; to: number }[] = []
 async function fault(context: string, run: () => Promise<void>, windowMs = Infinity) {

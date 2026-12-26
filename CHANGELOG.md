@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- `services.fetch` never sends a request twice. On Bun 1.3 a call, POST included, was repeated when its reused connection died, and the caller got both response bodies joined.
 - Metric scrapes reject malformed values and labels, and keep quoted label text such as ",context=".
 - The upstream client refuses malformed upload lengths and stops before writing more bytes than declared.
 - Conflicting response framing, invalid chunk delimiters and malformed trailer lines fail the exchange instead of ending it normally.

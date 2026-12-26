@@ -55,6 +55,12 @@ export function requestContext(request: Request): RequestContext {
   }
 }
 
+/**
+ * Before 1.4.0 Bun's fetch sends a request again, POST included, when its reused connection dies, and appends the second
+ * response to the part of the first it already delivered. A connection per call avoids both.
+ */
+const reuseConnections = Bun.semver.satisfies(Bun.version, '>=1.4.0')
+
 /** Calls other contexts from inside a replica; the runtime supplies the listener URL and credential through the environment. */
 export const services: Services = {
     async fetch(path: string, init: ServiceFetchInit = {}) {
@@ -81,6 +87,6 @@ export const services: Services = {
       if (claims) headers.set('x-monoripper-claims', claimsHeader(claims))
       const signal = rest.signal ? AbortSignal.any([rest.signal, late.signal]) : late.signal
       // The deadline covers response headers; the gateway bounds the body. `timeout: false` lifts Bun's own 300 s limit.
-      try { return await fetch(target, { ...rest, headers, redirect: 'manual', proxy: '', signal, timeout: false } as BunFetchRequestInit) } finally { clearTimeout(timer) }
+      try { return await fetch(target, { ...rest, headers, redirect: 'manual', proxy: '', signal, timeout: false, ...(reuseConnections ? {} : { keepalive: false }) } as BunFetchRequestInit) } finally { clearTimeout(timer) }
     },
 }

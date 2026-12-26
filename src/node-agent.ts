@@ -121,7 +121,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   // Loopback listener for services.fetch from this node's workers, relayed to the controller with the caller's identity.
   const controllerUrl = new URL(config.controller.url)
   const controllerPeer = { endpoint: { hostname: controllerUrl.hostname.replace(/^\[(.*)\]$/, '$1'), port: Number(controllerUrl.port || 443), tls: { ca: controllerCa }, headers: {} }, inFlight: 0, streams: new Set<never>() }
-  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 30, maxRequestBodySize: maxProxiedBytes, async fetch(request, server) {
+  const services = Bun.serve({ hostname: '127.0.0.1', port: 0, idleTimeout: 30, development: false, maxRequestBodySize: maxProxiedBytes, async fetch(request, server) {
     const supplied = request.headers.get('x-monoripper-services-token') ?? ''
     const caller = supplied ? [...workers.entries()].find(([, item]) => item.worker.servicesToken === supplied && !item.worker.exited) : undefined
     if (!caller) return publicError(401, 'UNAUTHENTICATED')
@@ -219,7 +219,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   }
 
   const server = Bun.serve<WebSocketRelay>({
-    hostname: config.listen.host ?? '127.0.0.1', port: config.listen.port ?? 0, idleTimeout: 60, maxRequestBodySize: maxProxiedBytes,
+    hostname: config.listen.host ?? '127.0.0.1', port: config.listen.port ?? 0, idleTimeout: 60, development: false, maxRequestBodySize: maxProxiedBytes,
     tls: { cert: readFileSync(config.listen.tls.certFile, 'utf8'), key: readFileSync(config.listen.tls.keyFile, 'utf8') },
     websocket: {
       maxPayloadLength: Math.min(limits.maxMessageBytes * 2, 0x7fffffff), idleTimeout: limits.idleTimeoutSeconds, sendPings: true, perMessageDeflate: false,

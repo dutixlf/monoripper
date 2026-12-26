@@ -52,7 +52,7 @@ export class Cluster {
 
   start() {
     this.server = Bun.serve({
-      hostname: this.settings.host ?? '127.0.0.1', port: this.settings.port ?? 0, idleTimeout: 60,
+      hostname: this.settings.host ?? '127.0.0.1', port: this.settings.port ?? 0, idleTimeout: 60, development: false,
       tls: { cert: readFileSync(this.settings.tls.certFile, 'utf8'), key: readFileSync(this.settings.tls.keyFile, 'utf8') },
       fetch: (request, server) => this.handle(request, server),
       error() { return publicError(500, 'INTERNAL_ERROR') },

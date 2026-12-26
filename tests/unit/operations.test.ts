@@ -31,6 +31,14 @@ test('metric merge injects runtime labels, groups families and rejects reserved 
   expect(families.get('a_total').samples).toHaveLength(3)
 })
 
+test('metric samples distinguish label contents from injected names and reject malformed values', () => {
+  const extra = { context: 'c', worker: '1' }
+  expect(merge(new Map(), 'g{note="a,context=b",code="200"} 3.2e-7 123', extra)).toBe(true)
+  for (const sample of ['bad not_a_number', 'g{a="hi"}wrong', 'g{a="ok"} 2 bad', 'g{a="x",worker="other"} 2']) {
+    expect(merge(new Map(), sample, extra), sample).toBe(false)
+  }
+})
+
 test('worker log framing preserves JSON objects, wraps text and bounds line length', async () => {
   expect(JSON.parse(workerLine('{"level":30,"msg":"m","context":"spoof"}', 'ctx', 7, 'stdout'))).toEqual({ level: 30, msg: 'm', context: 'ctx', worker: 7 })
   expect(JSON.parse(workerLine('[1]', 'ctx', 7, 'stderr'))).toMatchObject({ level: 'error', msg: '[1]', context: 'ctx', worker: 7 })

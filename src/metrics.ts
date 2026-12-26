@@ -113,7 +113,7 @@ async function scrape(target: ScrapeTarget): Promise<string | undefined> {
 /** Splits `name{labels} value` respecting quoted label values. */
 function parseSample(line: string): { name: string; labels: string; rest: string } | undefined {
   const brace = line.indexOf('{')
-  const space = line.indexOf(' ')
+  const space = line.search(/[ \t]/)
   if (brace < 0 || (space >= 0 && space < brace)) {
     if (space < 0) return undefined
     return { name: line.slice(0, space), labels: '', rest: line.slice(space) }
@@ -126,6 +126,21 @@ function parseSample(line: string): { name: string; labels: string; rest: string
     else if (char === '}' && !quoted) return { name: line.slice(0, brace), labels: line.slice(brace + 1, index).trim().replace(/,$/, ''), rest: line.slice(index + 1) }
   }
   return undefined
+}
+
+const sampleValue = /^[ \t]+(?:[+-]?(?:Inf|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|NaN)(?:[ \t]+[+-]?\d+)?$/i
+
+/** Check actual label names, never commas or equals signs inside quoted values. */
+function validLabels(labels: string): boolean {
+  if (!labels) return true
+  const field = /[ \t]*([a-zA-Z_][a-zA-Z0-9_]*)[ \t]*=[ \t]*"(?:[^"\\]|\\["\\n])*"[ \t]*(?:,|$)/y
+  const seen = new Set(['context', 'worker'])
+  while (field.lastIndex < labels.length) {
+    const match = field.exec(labels)
+    if (!match || seen.has(match[1]!)) return false
+    seen.add(match[1]!)
+  }
+  return true
 }
 
 /** Adds runtime labels; worker exposition cannot claim monoripper_* names or the injected labels. */
@@ -148,7 +163,7 @@ export function merge(families: Map<string, Family>, text: string, extra: Record
     }
     const sample = parseSample(line)
     if (!sample || !metricName.test(sample.name) || sample.name.startsWith('monoripper_')) return false
-    if (/(^|,)\s*(context|worker)\s*=/.test(sample.labels)) return false
+    if (!sampleValue.test(sample.rest) || !validLabels(sample.labels)) return false
     const owner = current && sample.name.startsWith(current) ? current : sample.name
     const entry = local.get(owner) ?? { type: 'untyped', samples: [] }
     entry.samples.push(`${sample.name}{${injected}${sample.labels ? ',' + sample.labels : ''}}${sample.rest}`)

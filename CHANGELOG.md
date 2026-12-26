@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- Metric scrapes reject malformed values and labels, and keep quoted label text such as ",context=".
 - The upstream client refuses malformed upload lengths and stops before writing more bytes than declared.
 - Conflicting response framing, invalid chunk delimiters and malformed trailer lines fail the exchange instead of ending it normally.
 - Completed HTTP requests and streams no longer leave abort listeners on the client signal.

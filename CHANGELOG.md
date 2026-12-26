@@ -15,6 +15,8 @@
 - The autoscaler waits for `cooldownMs` after a failed change instead of repeating it every interval, and long `downWindowMs` values no longer overflow the stack.
 - **Breaking:** `autoscale` windows that could never collect enough samples are rejected, and programmatic `serve()` rejects `registry`/`cluster` in source mode and an app without `project`, as config files already did.
 - Status, readiness, metrics and autoscaler reads no longer copy the operation history (27 ms to 0.003 ms at 9999 operations). Rejected state files name the reason.
+- The test suite passes on Bun 1.3.13 and 1.4.5.
+
 ### Control API
 
 - Control protobuf strings must be valid UTF-8 and keep a leading byte order mark; field number 0 is rejected. Invalid messages fail with `INTERNAL`.

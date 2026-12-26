@@ -10,7 +10,7 @@ request context with explicit cross-context calls, and bounded autoscaling. See 
 
 ## Requirements
 
-Verified environment: Linux, Bun **1.3.13**, optionally Elysia **1.4.30**.
+Verified environment: Linux, Bun **1.3.13** and **1.4.5**, optionally Elysia **1.4.30**.
 With Nix, `nix develop` provides the pinned Bun, bun2nix, and Python. The flake pins nixpkgs `nixos-26.05` and fails evaluation if its Bun differs from `.bun-version`.
 The package has no runtime dependencies. Both peers are optional:
 `elysia` is an exact peer dependency: install it only for Elysia contexts, so the application and the runtime share one Elysia copy.
@@ -249,8 +249,9 @@ http: { websocket: { maxMessageBytes: 1048576, maxConnections: 1024, idleTimeout
 - Unowned paths return 404 and non-WebSocket upgrades (such as `h2c`) return 501. Malformed WebSocket handshakes return 400 `INVALID_UPGRADE`; more than `maxConnections` relayed or pending sockets return 503 `WEBSOCKET_LIMIT`.
 - Text and binary messages, close codes and close reasons pass both ways. Compression is not negotiated.
   A replica message above `maxMessageBytes` closes the socket with 1009. A client message above it closes with 1009 up to 2 × `maxMessageBytes`;
-  beyond that Bun drops the client connection (1006) before the relay sees the message. Both count as `message_too_big`. `maxRequestBodyBytes` applies to HTTP bodies only.
+  beyond that Bun drops the client connection (1006, or 1009 from Bun 1.4.4) before the relay sees the message. Both count as `message_too_big`. `maxRequestBodyBytes` applies to HTTP bodies only.
 - Backpressure: when the client is slow, the relay stops reading from the replica until the client socket drains.
+  Before Bun 1.4.0 data keeps arriving after that, so a fast replica overflows the relay and the socket closes with 1013; from 1.4.0 the replica waits.
   Every place data can pile up is capped at `maxBufferedBytes`: the gateway's client buffer, the relay's queues in both directions (client data, pings and pongs), and the replica's own send buffer.
   When the gateway closes a socket, it stops honouring client backpressure and keeps reading the replica, so drain and shutdown do not wait on slow clients.
   A socket that exceeds it closes with 1013 (try again later) instead of growing or dropping messages, so the worst case is about 3 × `maxBufferedBytes` per socket plus kernel socket buffers.
@@ -261,7 +262,7 @@ http: { websocket: { maxMessageBytes: 1048576, maxConnections: 1024, idleTimeout
 - `ws.publish()` reaches subscribers of the same replica only. With several replicas, deliver change events to each replica (for example a database notification in a resource) and publish locally.
 
 The replica-side client passes the [Autobahn TestSuite](https://github.com/crossbario/autobahn-testsuite) (301 cases, compression excluded): `nix shell nixpkgs#podman -c bun run test:autobahn` (opt-in, needs rootless Podman, pinned image digest).
-`tests/compat/bun-websocket.test.ts` holds canaries for the Bun 1.3.13 quirks the relay works around; a failing canary after a Bun upgrade names the workaround to revisit.
+`tests/compat/bun-websocket.test.ts` and `bun-http.test.ts` hold canaries for the Bun behaviour that Monoripper works around, with the release that changed it; a failing canary after a Bun upgrade names the workaround to revisit.
 
 Streaming HTTP responses, including Server-Sent Events, pass through without buffering. They are ordinary requests: `lifecycle.requestTimeoutMs` still bounds the whole response, so use WebSockets for connections that stay open.
 

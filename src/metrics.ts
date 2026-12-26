@@ -101,7 +101,8 @@ async function scrape(target: ScrapeTarget): Promise<string | undefined> {
   try {
     const { endpoint } = target
     const response = await fetch(`${endpoint.tls ? 'https' : 'http'}://${endpoint.hostname.includes(':') ? `[${endpoint.hostname}]` : endpoint.hostname}:${endpoint.port}/`, {
-      headers: { ...endpoint.headers, 'x-monoripper-metrics': '1' }, signal: AbortSignal.timeout(2000), proxy: '', ...(endpoint.tls ? { tls: { ...endpoint.tls } } : {}),
+      headers: { ...endpoint.headers, 'x-monoripper-metrics': '1' }, signal: AbortSignal.timeout(2000), proxy: '', keepalive: false, // Bun 1.3 repeats a request on a reused connection that died and joins both bodies.
+      ...(endpoint.tls ? { tls: { ...endpoint.tls } } : {}),
     })
     if (response.status === 204) return ''
     if (response.status !== 200) return undefined

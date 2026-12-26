@@ -338,6 +338,14 @@ export class Controller {
     validateApp({ project: this.store.current.project, contexts })
   }
 
+  /** A switch can free routes another deployment takes before the first drain ends. If storage failed in between,
+   * save all such switches together so a crash cannot leave two durable owners of the same routes. */
+  private saveSwitches(next: Snapshot) {
+    for (const [name, route] of this.routing) {
+      if (route.release && route.release === next.releases[name]) next.serving[name] = route.release
+    }
+  }
+
   /**
    * Prepares the complete new serving set, then switches routing and replicas in one synchronous step.
    * Until the switch, any failure or shutdown stops the new replicas and leaves the old ones serving.
@@ -366,7 +374,7 @@ export class Controller {
     let unsaved: unknown
     try {
       await this.store.update(next => {
-        next.serving[context] = release
+        this.saveSwitches(next)
         const op = next.operations.find(op => op.id === operation.id)!; op.step = 'draining'; op.updatedAt = Math.max(Date.now(), op.createdAt)
       })
     } catch (error) { unsaved = error } // The old replicas have left routing, so they must still drain.
@@ -424,7 +432,7 @@ export class Controller {
       await this.finish(id, (op, next) => {
         op.phase = 'succeeded'
         if (warning) op.warning = warning
-        if (op.release) { next.serving[context] = op.release; next.lastGood[context] = op.release }
+        if (op.release) { this.saveSwitches(next); next.lastGood[context] = op.release }
       })
       this.applied.delete(id)
       if (this.pool.ready(context).length >= operation.replicas) this.recovered(context)

@@ -8,7 +8,8 @@ export const message = (fields: Record<number, Field>): MessageType => ({ fields
 export class ProtobufError extends Error {}
 
 const utf8 = new TextEncoder()
-const text = new TextDecoder()
+// proto3 strings are valid UTF-8; a BOM is part of the value.
+const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 class Writer {
   private parts: number[] = []
@@ -92,7 +93,8 @@ export function decode(type: MessageType, buffer: Uint8Array): Value {
   while (!reader.done) {
     const key = reader.varint()
     const no = Number(key >> 3n), wire = Number(key & 7n)
-    const field = no > 0 ? type.fields[no] : undefined
+    if (no < 1 || no > 0x1fffffff) throw new ProtobufError('Invalid field number')
+    const field = type.fields[no]
     if (!field) { reader.skip(wire); continue }
     const value = read(reader, field.type, wire)
     if (field.repeated) ((out[field.name] ??= []) as unknown[]).push(value)

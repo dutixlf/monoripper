@@ -82,6 +82,7 @@ function validate(snapshot: Snapshot, scope: Scope) {
     if (snapshot.schemaVersion !== 2 || !uint(snapshot.revision)) invalid()
     if (snapshot.project !== scope.project || snapshot.environment !== scope.environment) invalid('it belongs to another project or environment')
     const names = Object.keys(snapshot.desired ?? {})
+    assertKeys(snapshot.desired, names, 'desired')
     if (scope.contexts) {
       const missing = scope.contexts.filter(name => !Object.hasOwn(snapshot.desired, name)), removed = names.filter(name => !scope.contexts!.includes(name))
       if (missing.length || removed.length) {
@@ -89,7 +90,6 @@ function validate(snapshot: Snapshot, scope: Scope) {
       }
       if (Object.keys(snapshot.releases).length || Object.keys(snapshot.serving).length || Object.keys(snapshot.lastGood).length) invalid()
     } else {
-      assertKeys(snapshot.desired, names, 'desired')
       if (names.some(name => !contextName.test(name) || !digest(snapshot.releases[name]))) invalid()
       assertKeys(snapshot.releases, names, 'releases')
       if (Object.keys(snapshot.releases).length !== names.length) invalid()
@@ -101,7 +101,7 @@ function validate(snapshot: Snapshot, scope: Scope) {
     assertKeys(snapshot.autoscale, names, 'autoscale')
     for (const policy of Object.values(snapshot.autoscale)) {
       assertKeys(policy, ['min', 'max', 'targetInFlight'], 'autoscale')
-      if (!uint(policy.min) || !uint(policy.max) || policy.min > policy.max || policy.max > totalReplicas || !uint(policy.targetInFlight) || policy.targetInFlight < 1) invalid()
+      if (!uint(policy.min) || policy.min < 1 || !uint(policy.max) || policy.min > policy.max || policy.max > totalReplicas || !uint(policy.targetInFlight) || policy.targetInFlight < 1 || policy.targetInFlight > 1_000_000) invalid()
     }
     if (Object.values(snapshot.desired).some(n => !uint(n) || n > totalReplicas) || Object.values(snapshot.desired).reduce((a, b) => a + b, 0) > totalReplicas) invalid()
     if (!Array.isArray(snapshot.operations) || snapshot.operations.length > maxStoredOperations) invalid()
@@ -129,6 +129,11 @@ function validate(snapshot: Snapshot, scope: Scope) {
         if (typeof failure.code !== 'string' || failure.code.length > 80 || typeof failure.message !== 'string' || failure.message.length > 512) invalid()
       }
       ids.add(operation.id); requests.add(operation.requestId)
+    }
+    if (!scope.contexts) for (const name of names) {
+      if (!Object.hasOwn(snapshot.serving, name) && !snapshot.operations.some(op => op.context === name && isActive(op) && op.release && !op.previousRelease)) {
+        invalid(`missing serving release for ${name}`)
+      }
     }
     if (snapshot.revision + active.size > 0xffffffff) invalid() // Reserve revisions for failed-operation rollback.
   } catch (error) { if (error instanceof MonoripperError && error.code === 'INVALID_STATE') throw error; invalid() }

@@ -51,6 +51,31 @@ test('write failure rejects acceptance and makes subsequent mutations fail close
   } finally { await chmod(directory, 0o700); await store.close(); await rm(directory, { recursive: true, force: true }) }
 })
 
+test('a saved release needs a serving digest unless its first deployment is still pending', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'monoripper-missing-serving-'))
+  const options = { project: 'unit', environment: 'development', directory, initial: { api: 1 }, initialReleases: { api: 'sha256:' + 'a'.repeat(64) } }
+  try {
+    await (await StateStore.open(options)).close()
+    const path = join(directory, 'state.json')
+    const snapshot = JSON.parse(await readFile(path, 'utf8'))
+    delete snapshot.serving.api
+    const corrupt = JSON.stringify(snapshot)
+    await writeFile(path, corrupt)
+    await expect(StateStore.open(options)).rejects.toMatchObject({ code: 'INVALID_STATE' })
+    expect(await readFile(path, 'utf8')).toBe(corrupt)
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('corrupt context maps and policies are rejected before use', async () => {
+  const store = await StateStore.open({ ...scope, contexts: ['0'], initial: {} })
+  try {
+    await expect(store.update(s => { s.desired = [1] as unknown as Record<string, number> })).rejects.toMatchObject({ code: 'INVALID_STATE' })
+    for (const [min, targetInFlight] of [[0, 1], [1, 1_000_001]] as const) {
+      await expect(store.update(s => { s.autoscale['0'] = { min, max: 2, targetInFlight } })).rejects.toMatchObject({ code: 'INVALID_STATE' })
+    }
+  } finally { await store.close() }
+})
+
 test('invalid mutation cannot replace the last valid durable snapshot', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'monoripper-invalid-state-'))
   const store = await StateStore.open({ ...scope, directory })

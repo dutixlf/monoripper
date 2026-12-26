@@ -4,6 +4,8 @@
 
 ### Control plane
 
+- Startup rejects malformed desired counts, invalid autoscale policies and missing serving digests instead of leaving a context down without recovery.
+
 - Contexts named like Object properties (for example `constructor`) start and scale without inheriting phantom policies or release entries.
 
 - A failed replay no longer writes conflicting routes and blocks startup when another context has taken the previous release's routes.

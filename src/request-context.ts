@@ -46,7 +46,7 @@ export function requestContext(request: Request): RequestContext {
   return {
     traceId: headers.get('x-monoripper-trace-id') ?? newTraceId(),
     requestId: headers.get('x-monoripper-request-id') ?? crypto.randomUUID(),
-    deadline: Date.now() + (Number.isSafeInteger(remaining) && remaining > 0 ? remaining : 30_000),
+    deadline: (Number(headers.get('x-monoripper-received-ms')) || Date.now()) + (Number.isSafeInteger(remaining) && remaining > 0 ? remaining : 30_000),
     ...(caller ? { caller } : {}),
     claims: parseClaims(headers.get('x-monoripper-claims')),
   }

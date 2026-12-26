@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- Repeated requestContext reads now return the same deadline. Time in the calling handler reduces the budget sent by services.fetch.
 - HTTP/1.0 without Host and valid zero-padded ports work. Invalid IPv6 hosts and out-of-range ports get 400 instead of 500.
 - Response headers keep their original bytes. Some UTF-8 sequences caused 502 or lost their last byte.
 - **Breaking:** `lifecycle.requestTimeoutMs` bounds the time to response headers, not the response body. The body is bounded by the new `lifecycle.streamIdleTimeoutMs`

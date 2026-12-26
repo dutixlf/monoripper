@@ -61,6 +61,8 @@ function guard(request: Request, token: string): Response | Promise<Response> | 
   if (request.headers.get('x-monoripper-metrics') === '1') return metricsResponse()
   if (stopping) return new Response('Draining', { status: 503 })
   if (request.headers.get('x-monoripper-probe') === '1') return new Response(null, { status: 204 })
+  // Anchor the hop's time budget before application code runs, even if it reads the envelope much later.
+  request.headers.set('x-monoripper-received-ms', String(Date.now()))
 }
 
 function unhandled(error: unknown): Response {

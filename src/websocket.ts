@@ -17,7 +17,7 @@ export interface RelayLimits { maxMessageBytes: number; maxBufferedBytes: number
 export interface ConnectOptions extends RelayLimits {
   port: number; target: string; headers: Headers; signal: AbortSignal
   /** Defaults to the loopback replica; a node agent is reached by hostname over TLS. */
-  hostname?: string; tls?: { ca?: string; serverName?: string }
+  hostname?: string; tls?: { ca?: string; serverName?: string; rejectUnauthorized?: true }
 }
 /** The replica connection; Bun's TCP Socket satisfies it. */
 export interface UpstreamSocket { write(data: Uint8Array | string): number; end(): void; terminate(): void; pause(): void; resume(): void }

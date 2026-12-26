@@ -14,7 +14,7 @@ export interface WorkerSource {
   compatibility?: import('./release').ReleaseCompatibility
 }
 /** How the gateway reaches a replica: its loopback port, or a node agent over HTTPS that proxies to it. */
-export interface Endpoint { hostname: string; port: number; tls?: { ca?: string; serverName?: string }; headers: Record<string, string> }
+export interface Endpoint { hostname: string; port: number; tls?: { ca?: string; serverName?: string; rejectUnauthorized?: true }; headers: Record<string, string> }
 export interface ManagedWorker {
   context: string; pid: number; port: number; token: string; release?: string
   /** `local` for this process's children; otherwise the node agent id. */

@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { MonoripperError, type RuntimeOptions } from './definitions'
 import type { ManagedWorker } from './process-worker'
 import type { NodeStatus } from './control-types'
-import type { ReleaseCompatibility } from './release'
+import { incompatibility, type ReleaseCompatibility } from './release'
 import { publicError } from './http'
 
 /** Worker settings the controller sends with every assignment so all nodes behave alike. */
@@ -75,7 +75,7 @@ export class Cluster {
     if (!compatibility) return []
     const now = performance.now()
     return [...this.nodes.values()]
-      .filter(node => node.healthy && node.blockedUntil <= now && (Object.keys(compatibility) as (keyof ReleaseCompatibility)[]).every(key => node.compatibility[key] === compatibility[key]))
+      .filter(node => node.healthy && node.blockedUntil <= now && !incompatibility(compatibility, node.compatibility))
       .map(node => ({ id: node.id, free: node.maxReplicas - node.workers.size - node.pending.size, replicas: node.workers.size + node.pending.size }))
       .filter(node => node.free > 0)
   }

@@ -9,7 +9,10 @@ same Elysia instance; a second bundled copy would break that and hide version dr
 
 Consequences:
 
-- The manifest pins Bun, the release ABI (1), Elysia, platform and architecture; a runtime refuses any mismatch.
+- The manifest records Bun, the release ABI (1), Elysia, platform and architecture. A runtime or node agent refuses a
+  mismatch, except that it may run a newer Bun of the same major version. An exact Bun pin, the first version of this rule,
+  stopped every controller with deployed releases after a Bun upgrade, and rolling back needed the old Bun as well.
+  An older Bun stays refused, because bundled code may use APIs it lacks.
 - Bundling runs in a child process whose cwd is the app root, so source comments are app-relative and the digest
   does not depend on the checkout location. Full reproducibility across different toolchains is not promised.
 - The archive is a deterministic ustar + gzip written and read by Monoripper itself, so extraction can reject links,

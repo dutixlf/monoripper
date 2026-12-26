@@ -38,6 +38,7 @@
 - `pack` no longer writes the builder's absolute paths (`__dirname`, `__filename`, `require.resolve`) or `NODE_ENV` into releases, so digests match across machines.
 - The import check follows `module.require`, `import.meta.require`, JavaScript behind `.d.ts` files and nested `tsconfig.json` files, and accepts assets behind aliases and in packages.
 - An interrupted `pack` removes its temporary files; `pack()` accepts a `signal`.
+- A release runs on the Bun version that built it or a newer one of the same major version. Before, a Bun upgrade stopped a runtime with deployed releases.
 - Archives with content after the end marker are rejected.
 - Published type declarations work with `moduleResolution: NodeNext`.
 - `monoripper --version` and `monoripper <command> --help`.

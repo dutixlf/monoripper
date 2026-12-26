@@ -334,7 +334,8 @@ monoripper operation --controller ... --project shop --id <operationId> --wait  
   `manifest.json`, `entries/`, `chunks/`, `assets/` (files imported with `with { type: 'file' }`). `elysia` and `monoripper` stay external
   and resolve to the runtime's copies. Other unresolved imports and native addons are rejected. `.env` files and environment values, `NODE_ENV` included, are never inlined.
   The digest does not depend on where the checkout lives or on the builder's environment. JSX uses the production runtime. `__dirname` and `__filename` name the extracted file.
-  Files named only by `new Worker(new URL(...))`, `createRequire()`, `import.meta.require()` or `require.resolve()` are not bundled. The manifest pins Bun, the release ABI, platform and architecture, plus Elysia when the code imports it; runtimes refuse mismatches.
+  Files named only by `new Worker(new URL(...))`, `createRequire()`, `import.meta.require()` or `require.resolve()` are not bundled. The manifest records the Bun version of the build, the release ABI, platform and architecture, plus Elysia when the code imports it.
+  Runtimes and node agents accept the same or a newer Bun of the same major version; everything else must match exactly. Upgrade Bun on runtimes before the machine that builds releases.
 - **registry** (`monoripper registry --config`, [example](examples/releases/registry.config.ts)) stores releases per project with separate
   read (runtime) and write (CI) credentials. Uploads must match their digest and be a valid release of that project; repeats are safe;
   a full disk returns 507. Without `http.tls` it binds loopback only. Publishing a digest again repairs a damaged stored copy.

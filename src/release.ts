@@ -45,13 +45,26 @@ export function runtimeCompatibility(): ReleaseCompatibility {
   const elysia: string | undefined = directory && JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).version
   return { bun: Bun.version, monoripper: RELEASE_ABI, ...(elysia ? { elysia } : {}), platform: process.platform, arch: process.arch }
 }
-export function assertCompatible(manifest: ReleaseManifest): void {
-  const runtime = runtimeCompatibility()
-  for (const key of Object.keys(manifest.compatibility) as (keyof ReleaseCompatibility)[]) {
-    if (manifest.compatibility[key] !== runtime[key]) {
-      fail('RELEASE_INCOMPATIBLE', `Release was built for ${key} ${manifest.compatibility[key]}; this runtime has ${runtime[key] ?? 'none'}`)
-    }
+/**
+ * Why a release cannot run on a runtime, or undefined if it can. Bun may be newer within the same major version, so
+ * upgrading it does not strand deployed releases; everything else must match exactly.
+ */
+export function incompatibility(release: ReleaseCompatibility, runtime: Partial<ReleaseCompatibility> | undefined): string | undefined {
+  for (const key of Object.keys(release) as (keyof ReleaseCompatibility)[]) {
+    const built = release[key], available = runtime?.[key]
+    if (built === available || (key === 'bun' && runsOnBun(String(built), available))) continue
+    return `Release was built for ${key} ${built}${key === 'bun' ? ' and runs on that or a newer version of the same major' : ''}; this runtime has ${available ?? 'none'}`
   }
+  return undefined
+}
+function runsOnBun(built: string, available: unknown): boolean {
+  const version = /^(\d+)\.\d+\.\d+([-+]|$)/
+  const from = version.exec(built), to = typeof available === 'string' ? version.exec(available) : null
+  return !!from && !!to && from[1] === to[1] && Bun.semver.order(available as string, built) >= 0
+}
+export function assertCompatible(manifest: ReleaseManifest): void {
+  const problem = incompatibility(manifest.compatibility, runtimeCompatibility())
+  if (problem) fail('RELEASE_INCOMPATIBLE', problem)
 }
 
 const allowedRoots = ['entries/', 'chunks/', 'assets/']

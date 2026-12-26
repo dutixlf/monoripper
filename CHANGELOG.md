@@ -25,6 +25,20 @@
   response 10 seconds each. At the connection limit, unauthorized connections are closed first.
 - The control client opens a new connection after a call got no answer before its deadline, so a dead connection no longer fails every later call.
   It repeats a call once when the server refused it unprocessed, and `close()` lets calls in flight finish on every supported Bun version.
+### Cluster
+
+- **Breaking:** the heartbeat format changed. Upgrade the controller and all node agents together; the controller refuses older agents with 400.
+- Security: the WebSocket relay checks a node's certificate (CA, name, validity) before it sends the cluster credential. Before, it sent it to any TLS server
+  at the advertised address. `NODE_TLS_REJECT_UNAUTHORIZED=0` no longer disables checks between nodes.
+- Heartbeats no longer wait for a hung one, no longer queue behind 256 open streams, and follow the controller's `heartbeatTimeoutMs`.
+  A paused or overloaded controller no longer withdraws all nodes when it resumes.
+- Two agents with one id no longer withdraw each other's replicas on every heartbeat: the second gets `409 NODE_ID_IN_USE`.
+- A replica whose node was lost or restarted during its start is no longer routed. A replica whose assignment was cancelled is stopped by its agent.
+- A node that is full, stopping or cut off from its registry no longer fails a deployment when another node can take the replica.
+- A stopping agent leaves the cluster before it drains, and a hung registry or a slow remote start no longer blocks shutdown.
+- The agent limits the time to response headers only and no longer cuts established streams or requests that are silent for longer than a minute.
+- `services.fetch` across nodes keeps `content-encoding` and the body consistent; compressed responses failed to decode.
+- Heartbeats, assignments and stop requests are validated and limited to 1 MiB. A malformed heartbeat could break placement for all contexts.
 
 ### Releases, registry and CLI
 

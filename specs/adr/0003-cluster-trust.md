@@ -15,4 +15,6 @@ Consequences:
 - Agents never decide placement and never accept requests without the credential; worker ports stay on loopback.
 - Replica identities are random per assignment, and each agent process has a random instance id. A controller stops
   replicas it does not know, which replaces a persisted generation counter.
+- Every connection between nodes checks CA, name and validity before the credential is sent, independent of `NODE_TLS_REJECT_UNAUTHORIZED`.
+- An id belongs to the agent that is alive under it. This stops configuration mistakes, not an attacker who holds the credential.
 - Per-node credentials, mutual TLS identities and RBAC are future work. Control (gRPC) keeps its own credential.

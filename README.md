@@ -381,11 +381,23 @@ and present the shared cluster credential. Agents report capacity and compatibil
 and proxy authenticated gateway traffic (HTTP and WebSockets) to their loopback workers.
 
 - Placement picks the node with the fewest replicas among this process (`capacity.maxReplicas`, 0 for gateway-only) and healthy, compatible agents with a free slot.
-  Unreachable or untrusted agents are skipped. No suitable node: `CAPACITY_EXCEEDED`.
+  A node that is unreachable, untrusted, full, stopping or cut off from its registry is skipped for one `heartbeatTimeoutMs`, and the next one is tried.
+  No suitable node: `CAPACITY_EXCEEDED`. Replicas a previous controller left on a node use its slots until the agent has stopped them.
 - Missing heartbeats withdraw a node's replicas and recovery places replacements. A reconnecting agent stops replicas the controller replaced,
   and a restarted controller stops every replica it did not assign. Withdrawal does not prove a process stopped, so during partitions a context can
   briefly run more processes than desired.
-- `status` lists `nodes`, and workers carry `node`. There is still one controller and one ingress.
+- An agent sends a heartbeat every `heartbeatMs` (default 1000), but at least four per controller `heartbeatTimeoutMs` (default 5000). A heartbeat
+  without an answer does not hold back the next one. Time in which the controller process itself did not run does not count as silence of its nodes.
+  While the controller is unreachable, agents keep their replicas running and keep trying.
+- Node ids are unique. An agent that restarts at the same `advertise` address takes its id over at once. While an agent is alive, another one with
+  the same id and a different address gets `409 NODE_ID_IN_USE` and stops its replicas; it can join after the first one left or timed out.
+- SIGTERM: the agent first leaves the cluster, so new requests go to other nodes, then lets running requests finish within `shutdownTimeoutMs`.
+  After SIGKILL of an agent its workers notice the lost parent and exit within `shutdownTimeoutMs`, unless their event loop is blocked.
+- Certificates are read at startup and checked for CA, name and validity on every connection; `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn this off.
+  To rotate a certificate, replace the files and restart the process. To change the CA, first put the old and the new CA into every `caFile` (a PEM file
+  may hold several) and restart, then replace the certificates and restart, then remove the old CA. Restart agents one at a time: replicas move to
+  the other nodes if those have room. An expired certificate shows as `controller_unavailable` in the agent's log and as an unhealthy node in `status`.
+- `status` lists `nodes`, and workers carry `node`. A node that was silent for 24 hours is dropped from the list. There is still one controller and one ingress.
 
 Walkthrough: [examples/cluster](examples/cluster/README.md).
 

@@ -24,4 +24,4 @@ where capacity allows while the paused processes still exist. `kill -CONT <node 
 stops the replicas the controller replaced. Strict singletons therefore need an external lock.
 
 For real machines, issue certificates from a private CA for every agent address and the controller, keep the cluster port
-on the private network, and treat every node holding the cluster credential as trusted ([ADR 0003](../../specs/adr/0003-cluster-trust.md)).
+on the private network, give every agent its own `id`, and treat every node holding the cluster credential as trusted ([ADR 0003](../../specs/adr/0003-cluster-trust.md)).

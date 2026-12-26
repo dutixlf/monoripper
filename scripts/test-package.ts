@@ -7,6 +7,40 @@ async function run(args: string[], cwd: string) {
   const child = Bun.spawn(args, { cwd, stdout: 'inherit', stderr: 'inherit' })
   if (await child.exited !== 0) throw new Error(`Command failed: ${args.slice(0, 3).join(' ')}`)
 }
+async function output(args: string[], cwd: string) {
+  const child = Bun.spawn(args, { cwd, stdout: 'pipe', stderr: 'inherit' })
+  const text = await new Response(child.stdout).text()
+  if (await child.exited !== 0) throw new Error(`Command failed: ${args.join(' ')}`)
+  return text
+}
+/** Compiles a strict consumer against the published declarations with both module resolutions TypeScript users have. */
+async function compile(directory: string, source: string) {
+  await writeFile(join(directory, 'consumer.ts'), source)
+  for (const [module, moduleResolution] of [['ESNext', 'Bundler'], ['NodeNext', 'NodeNext']]) {
+    await writeFile(join(directory, 'tsconfig.json'), JSON.stringify({ files: ['consumer.ts'], compilerOptions: { strict: true, noEmit: true, target: 'ESNext', module, moduleResolution,
+      skipLibCheck: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, types: ['bun'] } }))
+    await run([process.execPath, 'node_modules/typescript/bin/tsc', '-p', '.'], directory)
+  }
+  await rm(join(directory, 'tsconfig.json'))
+}
+/** The installed command, started through its bin link, checks, packs and serves a release. */
+async function cli(directory: string) {
+  const bin = join(directory, 'node_modules/.bin/monoripper')
+  const { version } = await Bun.file(join(project, 'package.json')).json()
+  if ((await output([bin, '--version'], directory)).trim() !== version) throw new Error('The installed command reports another version')
+  if (JSON.parse(await output([bin, 'check', '--app', 'app.ts'], directory)).status !== 'PASS') throw new Error('The installed command failed its import check')
+  const { digest } = JSON.parse(await output([bin, 'pack', '--app', 'app.ts', '--out', 'cli.tar.gz'], directory))
+  await writeFile(join(directory, 'cli.config.ts'), `export default {release:'./cli.tar.gz',initial:{api:{replicas:1}},http:{port:0},dataDir:'./cli-state'}\n`)
+  const child = Bun.spawn([bin, 'serve', '--config', 'cli.config.ts'], { cwd: directory, stdout: 'pipe', stderr: 'inherit' })
+  try {
+    const { value } = await child.stdout.getReader().read()
+    if (!value) throw new Error('The installed command did not start')
+    const { url, workers } = JSON.parse(new TextDecoder().decode(value).split('\n')[0]!)
+    if ((await fetch(new URL('/status', url))).status !== 200 || workers[0].release !== digest) throw new Error('The installed command does not serve its release')
+  } finally { child.kill('SIGTERM') }
+  if (await child.exited !== 0) throw new Error('The installed command did not stop cleanly')
+  console.log('PASS: the installed command checks, packs and serves a release')
+}
 const temp = await mkdtemp(join(tmpdir(), 'monoripper-package-'))
 let lean: string | undefined
 try {
@@ -18,7 +52,7 @@ try {
   const rootFiles = ['package/package.json', 'package/README.md', 'package/CHANGELOG.md', 'package/LICENSE']
   if (files.some(file => !rootFiles.includes(file) && !file.startsWith('package/dist/'))) throw new Error('Unexpected source/fixture/config file in package')
   if (!files.includes('package/LICENSE')) throw new Error('MIT license missing from package')
-  await writeFile(join(temp, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: './monoripper.tgz', elysia: '1.4.30', typescript: '5.9.3' } }))
+  await writeFile(join(temp, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: './monoripper.tgz', elysia: '1.4.30', typescript: '5.9.3', '@types/bun': '1.3.13' } }))
   await run([process.execPath, 'install', '--ignore-scripts'], temp)
   if (await Bun.file(join(temp, 'node_modules/embedded-postgres/package.json')).exists()) throw new Error('Test database leaked into consumer runtime dependencies')
   await writeFile(join(temp, 'context.ts'), `
@@ -63,7 +97,19 @@ try {
 console.log('PASS: installed package packs a release and serves it without the source module')
 `)
   await run([process.execPath, 'release-smoke.ts'], temp)
-  await run([join(temp, 'node_modules/.bin/monoripper'), '--help'], temp)
+  await compile(temp, `
+import {connectControl,defineApp,defineConfig,defineContext,monoripper,MonoripperError,type ControlClient,type Runtime} from 'monoripper'
+export const app=defineApp({project:'consumer',contexts:{api:{entry:'./context.ts',owns:[{method:'GET',path:'/status'}]}}})
+export const served=defineContext({create:({serve})=>serve({routes:{'/a/:id':{GET:request=>new Response(request.params.id)}}})})
+export const elysia=defineContext({create:({app})=>app.get('/status',()=>'ok')})
+export const config=defineConfig({app:'./app.ts',initial:{api:{replicas:1}}})
+export async function start():Promise<Runtime>{const client:ControlClient=await connectControl({address:'',token:'',project:''});client.close();return monoripper.serve({app,initial:{}})}
+// @ts-expect-error Declarations that fail to resolve would turn this into any.
+export const wrong:number=new MonoripperError('CODE','message').code
+`)
+  // Last, because release-smoke removes the source module it proves is unused.
+  await writeFile(join(temp, 'context.ts'), `import {defineContext} from 'monoripper'\nexport default defineContext({create:({app})=>app.get('/status',()=>({pid:process.pid}))})\n`)
+  await cli(temp)
 
   // Elysia is an optional peer: a consumer that only uses serve() installs and runs without it.
   // Outside temp, so packages installed by the consumer above cannot resolve from a parent node_modules.
@@ -96,7 +142,7 @@ console.log('PASS: a consumer without peers serves a Bun.serve context; check an
 `)
   await run([process.execPath, 'smoke.ts'], lean)
   // Building releases is a development task: adding typescript as a devDependency enables check and pack.
-  await writeFile(join(lean, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: join(temp, 'monoripper.tgz') }, devDependencies: { typescript: '5.9.3' } }))
+  await writeFile(join(lean, 'package.json'), JSON.stringify({ type: 'module', dependencies: { monoripper: join(temp, 'monoripper.tgz') }, devDependencies: { typescript: '5.9.3', '@types/bun': '1.3.13' } }))
   await run([process.execPath, 'install', '--ignore-scripts'], lean)
   await writeFile(join(lean, 'release-smoke.ts'), `
 import {strict as assert} from 'node:assert'
@@ -114,6 +160,14 @@ try {
 console.log('PASS: a consumer without Elysia packs a Bun.serve context with typescript and serves the release')
 `)
   await run([process.execPath, 'release-smoke.ts'], lean)
+  await compile(lean, `
+import {defineContext,MonoripperError} from 'monoripper'
+export default defineContext({create:({serve})=>serve({fetch:request=>new Response(request.url)})})
+// @ts-expect-error Declarations that fail to resolve would turn this into any.
+export const wrong:number=new MonoripperError('CODE','message').code
+`)
+  await writeFile(join(lean, 'context.ts'), `import {defineContext} from 'monoripper'\nexport default defineContext({create:({serve})=>serve({routes:{'/status':{GET:()=>new Response('ok')}}})})\n`)
+  await cli(lean)
 } finally {
   await rm(temp, { recursive: true, force: true })
   if (lean) await rm(lean, { recursive: true, force: true })

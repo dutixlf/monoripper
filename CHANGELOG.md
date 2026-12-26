@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Control plane
+
+- Finished operations have bounded retention (last 1000 operator, last 100 autoscaler operations). Before, every change failed with `CAPACITY_EXCEEDED` after 10000 operations, permanently. Existing state files open and are trimmed.
+- **Breaking:** `recovery.maxRestarts` no longer ends recovery. Delays double up to the new `recovery.maxBackoffMs` (30000), exhaustion is reported and attempts continue at that delay, and the count resets after
+  `recovery.resetAfterMs` (60000) of stable running. `maxRestarts: 0` still disables recovery.
+- Contexts no longer wait for each other: a slow deployment or drain of one does not delay recovery, scaling or deployments of another.
+- A failed state write no longer needs a restart: crash recovery goes on, `status` and `/-/readyz` name the problem, and changes are accepted again once storage works. `Status` has a new `error` field (9) in `control.proto`.
+- A replica that dies between readiness and the routing switch fails the deployment instead of leaving the context short of replicas. A replica that dies during an operation is replaced afterwards.
+- Recovery keeps the replicas that start when others cannot. A start that cannot fit `capacity.maxReplicas` fails before launching processes.
+- A crash during the first deployment of a new context cannot block the next start. An operation the controller never survives is failed with `REPLAY_LIMIT` after three replays.
+- The autoscaler waits for `cooldownMs` after a failed change instead of repeating it every interval, and long `downWindowMs` values no longer overflow the stack.
+- **Breaking:** `autoscale` windows that could never collect enough samples are rejected, and programmatic `serve()` rejects `registry`/`cluster` in source mode and an app without `project`, as config files already did.
+- Status, readiness, metrics and autoscaler reads no longer copy the operation history (27 ms to 0.003 ms at 9999 operations). Rejected state files name the reason.
+
 ## 0.2.0-prototype
 
 Removes every runtime dependency of the published package. All APIs remain provisional.

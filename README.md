@@ -146,11 +146,25 @@ Without control/dataDir, the runtime stays ephemeral. User config is not rewritt
 Each node needs its own directory on a local filesystem, not shared/NFS state. Persistence currently requires Linux/glibc and Bun FFI, verified on NixOS.
 Kernel flock permits one writer and releases after a crash. PID/ready flags are not persisted as truth.
 Snapshots use fsync + atomic rename + directory fsync. Corrupt state or changed context sets require explicit recovery/migration, not a silent reset.
-Storage failures block mutations until restart. State retains up to 10000 idempotency records, then returns a capacity error without silently forgetting IDs.
+If a state write fails (full disk, I/O error), the change is rejected and further changes return `STATE_UNAVAILABLE`. Running replicas keep serving and crashed ones are still replaced.
+`status` shows `healthy: false` with error `STATE_WRITE_FAILED`, and `/-/readyz` returns 503 with `storage: "unavailable"`. The runtime retries the write every 5 seconds; once it succeeds, changes are accepted again and interrupted operations continue.
 
-Default recovery allows at most 3 attempts per context per controller lifetime, with a 100 ms delay.
-Settings: `recovery.maxRestarts` and `recovery.backoffMs`. maxRestarts=0 disables automatic recovery.
-A new operator operation or controller restart resets the budget. Exhaustion is visible in status. Desired count does not silently decrease.
+State keeps the last 1000 finished operator operations and, separately, the last 100 finished autoscaler operations. Active operations are never dropped. Larger state files from older versions are trimmed when opened.
+This is the idempotency window: within it, repeating a request ID returns the original operation. After it, `GetOperation` returns `NOT_FOUND` and the ID counts as new. An old `scale` retry then fails with a revision conflict,
+but a `deploy` retry that re-reads the revision deploys again, so do not retry a deployment more than 1000 operations later.
+Revisions are uint32. At the limit, changes return `CAPACITY_EXCEEDED` and replicas keep running; continue with a new `dataDir`.
+
+Operations of one context run one at a time. Different contexts deploy, drain, scale and recover independently.
+An operation interrupted by a controller crash is applied again at the next start. If the controller stops during three such replays in a row, the next start fails the operation with `REPLAY_LIMIT` and rolls it back like any other failed operation.
+
+Crashed replicas are replaced automatically. Defaults: `recovery: { maxRestarts: 3, backoffMs: 100, maxBackoffMs: 30000, resetAfterMs: 60000 }`, counted per context:
+
+- The first attempt starts after `backoffMs`. Each further attempt doubles the delay, up to `maxBackoffMs` (default: 30000, or `backoffMs` if that is larger). One attempt tries every missing replica and keeps those that start.
+- After `maxRestarts` attempts the budget is exhausted: status shows `RESTART_BUDGET_EXHAUSTED`, and attempts continue every `maxBackoffMs`. A context whose dependency returns comes back without an operator.
+- When all desired replicas are ready for `resetAfterMs` without another exit, the count returns to 0. An operator operation, a newly connected node or a controller restart also resets it.
+- `maxRestarts: 0` disables automatic recovery. Missing replicas then stay down, with `RESTART_BUDGET_EXHAUSTED` in status, until an operator operation or a restart.
+
+Desired count does not silently decrease.
 Scale-down first removes replicas from routing, waits for body completion, and closes resources. Deadline expiration forcibly terminates the process and records an operation error.
 Failed growth preserves old replicas and rolls back desired count. Failed disable cleanup does not re-enable the context.
 Controller crashes can interrupt ingress. Long jobs/exactly-once are not guaranteed. Workers enforce their own cleanup limit after parent loss.
@@ -377,8 +391,8 @@ monoripper autoscale --controller ... --project shop --context user --disable
 
 The autoscaler samples the gateway's in-flight requests per context every `autoscale.intervalMs`. It scales up to
 `ceil(average / targetInFlight)` over `upWindowMs`, and down only when the peak over the longer `downWindowMs` fits fewer replicas.
-Changes wait for `cooldownMs`, move at most `maxStep`, stay within min/max and the capacity of connected nodes, and hold on stale data or active operations.
-Defaults: `{ intervalMs: 1000, upWindowMs: 10000, downWindowMs: 60000, cooldownMs: 30000, maxStep: 2 }`.
+Changes wait for `cooldownMs` (also after a scaling operation failed), move at most `maxStep`, stay within min/max and the capacity of connected nodes, and hold on stale data or active operations.
+Defaults: `{ intervalMs: 1000, upWindowMs: 10000, downWindowMs: 60000, cooldownMs: 30000, maxStep: 2 }`. `intervalMs <= upWindowMs <= downWindowMs` and `downWindowMs >= 2 × intervalMs` are required.
 While a policy exists, manual scaling returns `AUTOSCALE_ACTIVE`; deployments keep the count. Policies persist; `min` is at least 1.
 
 ## Container example
@@ -438,7 +452,7 @@ export default defineConfig({
 
 `admin` starts a second, unauthenticated listener. Keep it off the public network (bind loopback or restrict it with network policy).
 - `GET /-/healthz`: 200 while the runtime runs, 503 during shutdown. Use it for liveness.
-- `GET /-/readyz`: 200 when state storage is healthy and every context with desired replicas has at least one ready replica. Otherwise 503 with the waiting context names. Shutdown turns it 503 before draining.
+- `GET /-/readyz`: 200 when state storage is healthy and every context with desired replicas has at least one ready replica. Otherwise 503 with the waiting context names, and `storage: "unavailable"` if state cannot be written. Shutdown turns it 503 before draining.
 - `GET /-/metrics`: Prometheus text. Runtime series use the `monoripper_` prefix: desired/ready replicas, restarts, in-flight bodies, responses by context/method/status, gateway-generated errors by code, and time to upstream headers.
   WebSockets add `monoripper_websocket_connections{context}`, `monoripper_websocket_opened_total{context}` and `monoripper_websocket_closed_total{context,reason}`,
   where `reason` is one of `client`, `upstream`, `going_away`, `upstream_lost`, `protocol_error`, `message_too_big`, `backpressure` or `internal_error`. Accepted handshakes count as status 101 in `monoripper_http_requests_total`.

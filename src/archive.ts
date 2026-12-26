@@ -63,7 +63,8 @@ export function createArchive(files: ArchiveFile[]): Uint8Array<ArrayBuffer> {
 function text(bytes: Uint8Array, offset: number, length: number): string {
   const field = bytes.subarray(offset, offset + length)
   const end = field.indexOf(0)
-  return new TextDecoder('utf-8', { fatal: true }).decode(end < 0 ? field : field.subarray(0, end))
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(end < 0 ? field : field.subarray(0, end)) }
+  catch { return invalid('Header field is not UTF-8') }
 }
 function readOctal(bytes: Uint8Array, offset: number, length: number): number {
   const value = text(bytes, offset, length).trim()
@@ -94,9 +95,8 @@ export function readArchive(compressed: Uint8Array, limits: ArchiveLimits = defa
     const stored = readOctal(header, 148, 8)
     const copy = header.slice(); copy.fill(0x20, 148, 156)
     if (copy.reduce((total, byte) => total + byte, 0) !== stored) invalid('Header checksum mismatch')
-    let path: string
-    try { const prefix = text(header, 345, 155), name = text(header, 0, 100); path = prefix ? `${prefix}/${name}` : name }
-    catch { return invalid('Header path is not UTF-8') }
+    const prefix = text(header, 345, 155), name = text(header, 0, 100)
+    const path = prefix ? `${prefix}/${name}` : name
     const type = String.fromCharCode(header[156]!)
     const size = readOctal(header, 124, 12)
     const mode = readOctal(header, 100, 8)
@@ -115,6 +115,9 @@ export function readArchive(compressed: Uint8Array, limits: ArchiveLimits = defa
     files.set(path, { path, data: tar.slice(offset, offset + size), executable: (mode & 0o111) !== 0 })
     offset += Math.ceil(size / block) * block
   }
+  // Only zero padding may follow the end marker, filling tar's usual 10 KiB record. Anything else is content no reader sees.
+  const rest = tar.subarray(offset)
+  if (rest.length > 21 * block || rest.some(byte => byte !== 0)) invalid('Unexpected data after the end of the archive')
   for (const path of files.keys()) {
     const parts = path.split('/')
     for (let index = 1; index < parts.length; index++) if (files.has(parts.slice(0, index).join('/'))) invalid(`File used as directory: ${path}`)

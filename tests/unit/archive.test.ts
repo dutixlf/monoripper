@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { createArchive, readArchive, safeArchivePath } from '../../src/archive'
 
 const encoder = new TextEncoder()
@@ -60,5 +60,21 @@ describe('release archive', () => {
     header![150] = 0x37
     expect(() => readArchive(tarball([header!, new Uint8Array(512)]))).toThrow(/checksum/)
     expect(() => readArchive(new Uint8Array(gzipSync(new Uint8Array(100))))).toThrow(/truncated/)
+  })
+
+  test('rejects content after the end marker and malformed text fields with a typed error', () => {
+    const archive = createArchive([{ path: 'a.js', data: encoder.encode('a') }])
+    const second = createArchive([{ path: 'hidden.js', data: encoder.encode('b') }])
+    expect(() => readArchive(Buffer.concat([archive, second]))).toThrow(/after the end/) // A second gzip member.
+    expect(() => readArchive(gzipSync(Buffer.concat([gunzipSync(archive), encoder.encode('x')])))).toThrow(/after the end/)
+    expect(() => readArchive(Buffer.concat([archive, encoder.encode('junk')]))).toThrow(/not valid gzip/)
+    expect([...readArchive(gzipSync(Buffer.concat([gunzipSync(archive), new Uint8Array(19 * 512)]))).keys()]).toEqual(['a.js']) // tar's record padding.
+    const [header, data] = rawEntry('x.js', '0', encoder.encode('x'))
+    header![124] = 0xff
+    header!.fill(0x20, 148, 156)
+    header!.set(encoder.encode(header!.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0') + '\u0000 '), 148)
+    let failure: unknown
+    try { readArchive(tarball([header!, data!])) } catch (error) { failure = error }
+    expect(failure).toMatchObject({ code: 'INVALID_ARCHIVE' })
   })
 })

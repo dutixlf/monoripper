@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises'
+import { mkdir, open, readdir, rename, rm, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { MonoripperError } from './definitions'
@@ -29,12 +29,38 @@ interface Scope {
   /** Release mode: bootstrap release per context, applied to new state only. */
   initialReleases?: Record<string, string>
   directory?: string
+  /** Pause between attempts to rewrite the snapshot after a storage failure. Default 5 s. */
+  retryMs?: number
 }
+/** A shared snapshot: frozen at runtime, so readers need no copy. */
+export type ReadonlySnapshot = DeepReadonly<Snapshot>
+type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T
+export type StoredOperationView = DeepReadonly<StoredOperation>
+
+/** How many finished operations stay available to GetOperation and requestId replay. Active ones are never dropped. */
+export const retainedOperations = { operator: 1000, autoscaler: 100 }
+/** Files written before retention existed hold up to this many operations; they are trimmed when opened. */
+const maxStoredOperations = 10_000
+export const isActive = (operation: { readonly phase: StoredOperation['phase'] }) => operation.phase === 'accepted' || operation.phase === 'applying'
 const digest = (value: unknown) => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value)
 const contextName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
-const totalReplicas = 64
+export const totalReplicas = 64
 const uint = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 0xffffffff
-const invalid = (): never => { throw new MonoripperError('INVALID_STATE', 'Invalid or incompatible state snapshot; stop the runtime before repairing it') }
+const invalid = (reason = 'its content fails validation'): never => {
+  throw new MonoripperError('INVALID_STATE', `Invalid or incompatible state snapshot: ${reason}. Nothing was changed; stop the runtime before repairing it`)
+}
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object') { Object.freeze(value); for (const item of Object.values(value)) freeze(item) }
+  return value
+}
+
+/** Drops the oldest surplus. The controller moves an operation to the end of the list when it finishes. */
+function trim(snapshot: Snapshot) {
+  const surplus = { operator: -retainedOperations.operator, autoscaler: -retainedOperations.autoscaler }
+  for (const operation of snapshot.operations) if (!isActive(operation)) surplus[operation.origin ?? 'operator']++
+  if (surplus.operator <= 0 && surplus.autoscaler <= 0) return
+  snapshot.operations = snapshot.operations.filter(operation => isActive(operation) || surplus[operation.origin ?? 'operator']-- <= 0)
+}
 
 /** Version 1 predates releases; its fields carry over unchanged. */
 function migrate(snapshot: unknown): unknown {
@@ -47,11 +73,14 @@ function migrate(snapshot: unknown): unknown {
 function validate(snapshot: Snapshot, scope: Scope) {
   try {
     assertKeys(snapshot, ['schemaVersion', 'project', 'environment', 'revision', 'desired', 'releases', 'serving', 'lastGood', 'autoscale', 'operations'], 'state')
-    if (snapshot.schemaVersion !== 2 || snapshot.project !== scope.project || snapshot.environment !== scope.environment || !uint(snapshot.revision)) invalid()
+    if (snapshot.schemaVersion !== 2 || !uint(snapshot.revision)) invalid()
+    if (snapshot.project !== scope.project || snapshot.environment !== scope.environment) invalid('it belongs to another project or environment')
     const names = Object.keys(snapshot.desired ?? {})
     if (scope.contexts) {
-      assertKeys(snapshot.desired, scope.contexts, 'desired')
-      if (scope.contexts.some(name => !Object.hasOwn(snapshot.desired, name))) invalid()
+      const missing = scope.contexts.filter(name => !Object.hasOwn(snapshot.desired, name)), removed = names.filter(name => !scope.contexts!.includes(name))
+      if (missing.length || removed.length) {
+        invalid(`the app's contexts changed (${[...missing.map(name => `+${name}`), ...removed.map(name => `-${name}`)].join(', ')})`)
+      }
       if (Object.keys(snapshot.releases).length || Object.keys(snapshot.serving).length || Object.keys(snapshot.lastGood).length) invalid()
     } else {
       assertKeys(snapshot.desired, names, 'desired')
@@ -69,10 +98,10 @@ function validate(snapshot: Snapshot, scope: Scope) {
       if (!uint(policy.min) || !uint(policy.max) || policy.min > policy.max || policy.max > totalReplicas || !uint(policy.targetInFlight) || policy.targetInFlight < 1) invalid()
     }
     if (Object.values(snapshot.desired).some(n => !uint(n) || n > totalReplicas) || Object.values(snapshot.desired).reduce((a, b) => a + b, 0) > totalReplicas) invalid()
-    if (!Array.isArray(snapshot.operations) || snapshot.operations.length > 10000) invalid()
+    if (!Array.isArray(snapshot.operations) || snapshot.operations.length > maxStoredOperations) invalid()
     const ids = new Set<string>(), requests = new Set<string>(), active = new Set<string>()
     for (const operation of snapshot.operations) {
-      assertKeys(operation, ['id', 'requestId', 'context', 'replicas', 'release', 'revision', 'phase', 'step', 'createdAt', 'updatedAt', 'error', 'warning', 'origin', 'payloadHash', 'previousReplicas', 'previousRelease'], 'operation')
+      assertKeys(operation, ['id', 'requestId', 'context', 'replicas', 'release', 'revision', 'phase', 'step', 'createdAt', 'updatedAt', 'error', 'warning', 'origin', 'payloadHash', 'previousReplicas', 'previousRelease', 'replays'], 'operation')
       if (typeof operation.id !== 'string' || !/^[a-f0-9-]{36}$/.test(operation.id) || ids.has(operation.id)) invalid()
       if (typeof operation.requestId !== 'string' || !/^[\w.:-]{1,128}$/.test(operation.requestId) || requests.has(operation.requestId)) invalid()
       if (typeof operation.context !== 'string' || !contextName.test(operation.context) || (scope.contexts && !scope.contexts.includes(operation.context)) || !uint(operation.replicas) || operation.replicas > 64 || !uint(operation.previousReplicas) || operation.previousReplicas > 64) invalid()
@@ -80,9 +109,10 @@ function validate(snapshot: Snapshot, scope: Scope) {
       if (!Number.isSafeInteger(operation.createdAt) || operation.createdAt < 0 || !Number.isSafeInteger(operation.updatedAt) || operation.updatedAt < operation.createdAt) invalid()
       if (typeof operation.payloadHash !== 'string' || !/^[a-f0-9]{64}$/.test(operation.payloadHash)) invalid()
       if ((operation.release !== undefined && !digest(operation.release)) || (operation.previousRelease !== undefined && !digest(operation.previousRelease))) invalid()
+      if (operation.replays !== undefined && !uint(operation.replays)) invalid()
       if (operation.step !== undefined && !['preparing', 'starting', 'switching', 'draining'].includes(operation.step)) invalid()
       if (operation.origin !== undefined && !['operator', 'autoscaler'].includes(operation.origin)) invalid()
-      if (operation.phase === 'accepted' || operation.phase === 'applying') {
+      if (isActive(operation)) {
         if (active.has(operation.context) || snapshot.desired[operation.context] !== operation.replicas) invalid()
         if (operation.release !== undefined && snapshot.releases[operation.context] !== operation.release) invalid()
         active.add(operation.context)
@@ -101,8 +131,11 @@ function validate(snapshot: Snapshot, scope: Scope) {
 export class StateStore {
   private queue: Promise<unknown> = Promise.resolve()
   private closed = false
+  private retryTimer?: ReturnType<typeof setTimeout>
   healthy = true
-  private constructor(private scope: Scope, private snapshot: Snapshot, private release?: () => Promise<void>) {}
+  /** Called after storage recovered from a failed write. */
+  onRecovered?: () => void
+  private constructor(private scope: Scope, private snapshot: ReadonlySnapshot, private release?: () => Promise<void>) {}
 
   static async open(scope: Scope): Promise<StateStore> {
     let release: (() => Promise<void>) | undefined
@@ -117,7 +150,7 @@ export class StateStore {
           const native = dlopen('libc.so.6', { flock: { args: ['i32', 'i32'], returns: 'i32' } })
           library = native
           // Linux LOCK_EX | LOCK_NB; retain this inode instead of reaping PID lockfiles.
-          if (native.symbols.flock(fd.fd, 2 | 4) !== 0) throw new MonoripperError('STATE_LOCKED', 'Another controller owns this state directory')
+          if (native.symbols.flock(fd.fd, 2 | 4) !== 0) throw new MonoripperError('STATE_LOCKED', `Another controller owns the state directory ${scope.directory}`)
           release = async () => { await fd.close(); native.close() }
         } catch (error) { await fd.close(); library?.close(); throw error }
       }
@@ -134,17 +167,27 @@ export class StateStore {
           if (!(await file.stat()).isFile() || (await file.stat()).size > 16 * 1024 * 1024) invalid()
           loaded = migrate(JSON.parse(await file.readFile('utf8'))) as Snapshot
         } catch (error) {
-          if (!(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')) invalid()
+          const code = (error as { code?: unknown } | undefined)?.code
+          if (code !== 'ENOENT') invalid(error instanceof SyntaxError ? 'state.json is not valid JSON (truncated or corrupted)'
+            : `state.json is not a readable regular file of at most 16 MiB${typeof code === 'string' && code !== 'INVALID_STATE' ? ` (${code})` : ''}`)
         } finally { await file?.close() }
       }
       validate(loaded, scope)
-      const store = new StateStore(scope, loaded, release)
+      trim(loaded)
+      if (scope.directory) {
+        // A controller killed in the middle of a write leaves its temporary file behind. The lock makes this process the only writer.
+        for (const name of await readdir(scope.directory)) if (/^\.state-[a-f0-9-]{36}\.tmp$/.test(name)) await rm(join(scope.directory, name), { force: true })
+      }
+      const store = new StateStore(scope, freeze(loaded), release)
       await store.persist(loaded)
       return store
     } catch (error) { await release?.(); throw error }
   }
 
-  read(): Snapshot { return structuredClone(this.snapshot) }
+  /** The current snapshot without a copy. It is frozen; every update replaces it. */
+  get current(): ReadonlySnapshot { return this.snapshot }
+  /** A mutable deep copy. Its cost grows with the operation history; use `current` for frequent reads. */
+  read(): Snapshot { return structuredClone(this.snapshot) as Snapshot }
   get persistent(): boolean { return !!this.scope.directory }
 
   update<T>(change: (next: Snapshot) => T): Promise<T> {
@@ -153,23 +196,44 @@ export class StateStore {
       if (!this.healthy) throw new MonoripperError('STATE_UNAVAILABLE', 'Controller state is not writable')
       const next = this.read()
       const result = change(next)
+      trim(next)
       validate(next, this.scope)
-      await this.persist(next)
-      this.snapshot = next
-      return structuredClone(result)
+      const copy = structuredClone(result)
+      try { await this.persist(next) } catch (error) {
+        // A failed directory fsync after rename leaves durability uncertain: refuse mutations until the last accepted snapshot is durable again.
+        this.healthy = false
+        this.scheduleRetry()
+        throw error
+      }
+      this.snapshot = freeze(next)
+      return copy
     })
     this.queue = work.catch(() => {})
     return work
   }
 
+  private scheduleRetry() {
+    if (this.closed) return
+    this.retryTimer = setTimeout(() => {
+      this.queue = this.queue.then(async () => {
+        if (this.closed) return
+        try { await this.persist(this.snapshot) } catch { this.scheduleRetry(); return } // Still failing; `healthy` keeps reporting it.
+        this.healthy = true
+        queueMicrotask(() => this.onRecovered?.())
+      })
+    }, this.scope.retryMs ?? 5000)
+    this.retryTimer.unref()
+  }
+
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    clearTimeout(this.retryTimer)
     await this.queue
     await this.release?.()
   }
 
-  private async persist(snapshot: Snapshot) {
+  private async persist(snapshot: ReadonlySnapshot) {
     if (!this.scope.directory) return
     const temporary = join(this.scope.directory, `.state-${randomUUID()}.tmp`)
     try {
@@ -179,8 +243,9 @@ export class StateStore {
       const directory = await open(this.scope.directory, 'r')
       try { await directory.sync() } finally { await directory.close() }
     } catch (error) {
-      this.healthy = false // A failed directory fsync after rename leaves durability uncertain: fail closed until restart.
-      throw new MonoripperError('STATE_WRITE_FAILED', 'State persistence failed; restart the controller after repairing storage', { cause: error })
-    } finally { await rm(temporary, { force: true }) }
+      await rm(temporary, { force: true }).catch(() => {}) // The write error matters more; the next start removes leftovers.
+      const code = (error as { code?: unknown } | undefined)?.code
+      throw new MonoripperError('STATE_WRITE_FAILED', `State could not be written${typeof code === 'string' ? ` (${code})` : ''}; changes are refused until storage works again`, { cause: error })
+    }
   }
 }

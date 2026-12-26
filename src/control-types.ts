@@ -20,7 +20,11 @@ export interface Operation {
   /** Set when the autoscaler created the operation. */
   origin?: 'operator' | 'autoscaler'
 }
-export interface StoredOperation extends Operation { payloadHash: string; previousReplicas: number; previousRelease?: string }
+export interface StoredOperation extends Operation {
+  payloadHash: string; previousReplicas: number; previousRelease?: string
+  /** Controller starts that found this operation already applying. */
+  replays?: number
+}
 export interface SetContextRequest {
   project: string
   environment: string
@@ -48,6 +52,8 @@ export interface ControlStatus {
   revision: number
   persistent: boolean
   healthy: boolean
+  /** Set while state storage fails: running replicas keep serving and recovering, but changes are refused. */
+  error?: ControlError
   contexts: {
     name: string; desiredReplicas: number; readyReplicas: number; restarts: number; error?: ControlError
     release?: string; servingRelease?: string; lastGoodRelease?: string; autoscale?: AutoscalePolicy
@@ -55,7 +61,7 @@ export interface ControlStatus {
   workers: WorkerStatus[]
   nodes?: NodeStatus[]
 }
-export function publicOperation(stored: StoredOperation): Operation {
-  const { payloadHash: _hash, previousReplicas: _previous, previousRelease: _release, ...operation } = stored
+export function publicOperation(stored: Readonly<StoredOperation>): Operation {
+  const { payloadHash: _hash, previousReplicas: _previous, previousRelease: _release, replays: _replays, ...operation } = stored
   return structuredClone(operation)
 }

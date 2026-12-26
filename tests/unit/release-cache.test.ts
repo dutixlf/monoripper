@@ -80,6 +80,14 @@ test('a damaged release is downloaded again, or reported clearly without a regis
       'truncated manifest': () => truncate(manifestFile, 10),
       'missing manifest': () => rm(manifestFile),
       'missing integrity record': () => rm(join(release, 'integrity.json')),
+      'incomplete integrity record': async () => {
+        const path = join(release, 'integrity.json')
+        const integrity = JSON.parse(await readFile(path, 'utf8'))
+        delete integrity[manifest.contexts.api!.entry]
+        await chmod(path, 0o644)
+        await writeFile(path, JSON.stringify(integrity))
+        await rm(entry)
+      },
       'empty directory': async () => { await rm(release, { recursive: true, force: true }); await mkdir(release) },
     }
     for (const [name, apply] of Object.entries(damage)) {

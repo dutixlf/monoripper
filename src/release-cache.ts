@@ -3,7 +3,7 @@ import { existsSync, renameSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MonoripperError, type AppDefinition } from './definitions'
-import { defaultArchiveLimits, sha256Digest, validDigest } from './archive'
+import { defaultArchiveLimits, safeArchivePath, sha256Digest, validDigest } from './archive'
 import { assertCompatible, elysiaDirectory, inspectRelease, releaseApp, validateReleaseManifest, type ReleaseManifest } from './release'
 import { downloadRelease, type RegistryEndpoint } from './registry-client'
 import { logEvent, type LogFormat } from './log'
@@ -155,18 +155,21 @@ export class ReleaseCache {
     let manifest: unknown
     try {
       const integrity = JSON.parse(await readFile(join(directory, integrityFile), 'utf8')) as Integrity
+      if (!Object.hasOwn(integrity, 'manifest.json')) return undefined
       for (const [path, expected] of Object.entries(integrity)) {
+        if (!safeArchivePath(path) || !validDigest(expected.sha256)) return undefined
         const file = join(directory, path)
         if ((await stat(file)).size !== expected.bytes) return undefined
         if (!this.verified.has(directory) && sha256Digest(await readFile(file)) !== expected.sha256) return undefined
       }
       manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+      validateReleaseManifest(manifest, new Set(Object.keys(integrity)))
     } catch (error) {
+      if (error instanceof MonoripperError && error.code === 'INVALID_RELEASE') return undefined
       if (error instanceof SyntaxError || error instanceof TypeError || ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(errorCode(error))) return undefined
       throw error
     }
-    validateReleaseManifest(manifest)
-    if (manifest.project !== project) fail('INVALID_RELEASE', 'Cached release belongs to another project')
+    if (manifest.project !== project) return undefined
     assertCompatible(manifest)
     this.verified.add(directory)
     const now = new Date()

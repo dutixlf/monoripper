@@ -54,7 +54,7 @@
 - **Breaking:** `monoripper check` prints `{"status","diagnostics"}` on stdout; its text output is on stderr.
 - **Breaking:** cached releases need an integrity record. The first start after the upgrade needs the registry or the bootstrap archive once.
 - The release cache of runtimes and node agents is bounded: unused releases beyond the 5 most recently used are deleted, with leftovers of interrupted extractions.
-- A truncated, modified or incomplete cached release is downloaded again instead of failing every start.
+- A truncated, modified or incomplete cached release is downloaded again instead of failing every start. The integrity record must cover the manifest and all its entry points.
 - `monoripper releases` and `monoripper unpublish` list and delete published releases (`GET .../releases`, `DELETE .../releases/{digest}`).
   Publishing a digest again repairs a damaged stored copy.
 - Downloads fail with `REGISTRY_TIMEOUT` after 30 s without data, and shutdown cancels them.

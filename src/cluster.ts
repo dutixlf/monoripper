@@ -166,6 +166,8 @@ export class Cluster {
       if (lost) return
       lost = true
       worker.exited = true
+      // Nobody else ends these: a stalled client hides the lost connection, and a silent node never closes it.
+      for (const socket of worker.sockets) socket.replicaExited()
       node.workers.delete(id)
       onExit(worker)
     }

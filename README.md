@@ -386,6 +386,7 @@ and proxy authenticated gateway traffic (HTTP and WebSockets) to their loopback 
 - Missing heartbeats withdraw a node's replicas and recovery places replacements. A reconnecting agent stops replicas the controller replaced,
   and a restarted controller stops every replica it did not assign. Withdrawal does not prove a process stopped, so during partitions a context can
   briefly run more processes than desired.
+  Withdrawal closes the node's WebSockets with 1012, or 1001 if the agent leaves by itself. Responses that already started go on while the connection works.
 - An agent sends a heartbeat every `heartbeatMs` (default 1000), but at least four per controller `heartbeatTimeoutMs` (default 5000). A heartbeat
   without an answer does not hold back the next one. Time in which the controller process itself did not run does not count as silence of its nodes.
   While the controller is unreachable, agents keep their replicas running and keep trying.

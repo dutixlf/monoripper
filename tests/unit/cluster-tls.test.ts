@@ -3,6 +3,8 @@ import { createServer, type TLSSocket } from 'node:tls'
 import type { AddressInfo } from 'node:net'
 import { connectWebSocket } from '../../src/websocket'
 import { postJson } from '../../src/cluster-request'
+import { GatewayMetrics } from '../../src/metrics'
+import { proxy } from '../../src/proxy'
 import { ca as otherCa, certificates, type TestCertificate } from '../helpers/cluster'
 
 let made: { ca: string } & Record<'good' | 'wrongName' | 'expired', TestCertificate>
@@ -24,9 +26,22 @@ async function impostor(certificate: TestCertificate, reply: string) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   return { port: (server.address() as AddressInfo).port, received: () => received, stop() { for (const socket of sockets) socket.destroy(); server.close() } }
 }
-const relay = (port: number, ca: string) => connectWebSocket({ port, hostname: '127.0.0.1', tls: { ca }, target: '/live', headers: new Headers({ 'x-monoripper-cluster-token': credential }),
+/** As the controller builds it for a replica on a node. */
+const endpoint = (port: number, ca: string) => ({ hostname: '127.0.0.1', port, tls: { ca, rejectUnauthorized: true as const }, headers: { 'x-monoripper-cluster-token': credential } })
+const relay = (port: number, ca: string) => connectWebSocket({ port, hostname: '127.0.0.1', tls: { ca, rejectUnauthorized: true }, target: '/live', headers: new Headers({ 'x-monoripper-cluster-token': credential }),
   signal: AbortSignal.timeout(3000), maxMessageBytes: 1024, maxBufferedBytes: 4096, closeTimeoutMs: 100, idleTimeoutMs: 1000 })
 const call = (port: number, ca: string) => postJson(new URL(`https://127.0.0.1:${port}/v1/workers`), {}, { ca, token: credential, timeoutMs: 3000 })
+async function http(port: number, ca: string) {
+  const worker = { endpoint: endpoint(port, ca), inFlight: 0, streams: new Set<never>() }
+  const response = await proxy({ worker, request: { method: 'GET', target: '/', headers: new Headers(worker.endpoint.headers), body: null }, client: { signal: new AbortController().signal, timeout() {} },
+    timeoutMs: 3000, idleTimeoutMs: 0, maxRequestBytes: 1024 })
+  if (!(response instanceof Response)) throw new Error(response.code)
+}
+const exposition = '# TYPE app_up gauge\napp_up 1\n'
+async function scrape(port: number, ca: string) {
+  const text = await new GatewayMetrics().render({ project: 'shop', environment: 'development', ready: true, contexts: [] }, [{ context: 'api', pid: 1, endpoint: endpoint(port, ca) }])
+  if (!text.includes('app_up{')) throw new Error('scrape failed')
+}
 
 test('the credential reaches only servers whose certificate verifies: CA, name and validity', async () => {
   const cases: [string, TestCertificate, string, boolean][] = [
@@ -40,6 +55,8 @@ test('the credential reaches only servers whose certificate verifies: CA, name a
     for (const [kind, connect, reply] of [
       ['websocket', relay, 'HTTP/1.1 418 No\r\nContent-Length: 0\r\n\r\n'],
       ['control', call, 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}'],
+      ['http', http, 'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'],
+      ['metrics', scrape, `HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${exposition.length}\r\n\r\n${exposition}`],
     ] as const) {
       const server = await impostor(certificate, reply)
       try {
@@ -62,3 +79,9 @@ test('control calls bound time and response size and read chunked responses', as
   expect(performance.now() - started).toBeLessThan(1500)
   await expect(respond(`HTTP/1.1 200 OK\r\nContent-Length: 9000000\r\n\r\n${'x'.repeat(2 * 1024 * 1024)}`)).rejects.toThrow('too large')
 })
+
+test('NODE_TLS_REJECT_UNAUTHORIZED=0 does not weaken any of these checks', async () => {
+  const child = Bun.spawn([process.execPath, 'test', import.meta.path, '-t', 'the credential reaches only'], { env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, stdout: 'pipe', stderr: 'pipe' })
+  const [out, error, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+  expect([code, /\b1 pass\b/.test(out + error)], out + error).toEqual([0, true])
+}, 40_000)

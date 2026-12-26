@@ -260,6 +260,7 @@ bun run test:package
 bun run test:landing
 python3 scripts/check-specs.py
 nix shell nixpkgs#podman -c bun run test:container   # opt-in, rootless Podman
+bun run test:soak --minutes 10                       # opt-in: load, worker and controller kills, scaling, leak checks
 ```
 
 Release, registry, deploy, multi-node and autoscaling suites are part of `bun test tests`. The registry full-disk test needs `bash`.

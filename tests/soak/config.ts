@@ -1,0 +1,12 @@
+import { defineConfig } from '../../src/index'
+
+export default defineConfig({
+  app: './app.ts',
+  initial: { api: { replicas: 3 }, live: { replicas: 2 }, jobs: { replicas: 1 } },
+  http: { port: 0 },
+  admin: { port: 0 },
+  control: { port: 0, tokenEnv: 'MONORIPPER_CONTROL_TOKEN' },
+  dataDir: process.env.SOAK_DATA_DIR!,
+  lifecycle: { shutdownTimeoutMs: 10_000, requestTimeoutMs: 15_000 },
+  logging: { format: 'json' },
+})

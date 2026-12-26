@@ -3,7 +3,7 @@ import { MonoripperError } from './definitions'
 import { startWorker, websocketLimits, type ManagedWorker, type WorkerSource } from './process-worker'
 import { drainGraceMs } from './proxy'
 import { closeIdleConnections } from './upstream'
-import type { AssignmentSettings, Cluster } from './cluster'
+import { NodeUnavailableError, type AssignmentSettings, type Cluster } from './cluster'
 
 /** Owns processes and request leases; controller owns desired counts and serialization. */
 export class WorkerPool {
@@ -31,7 +31,7 @@ export class WorkerPool {
   }
   /**
    * Places one replica on the node with the fewest replicas (ties by node id): this process, or a healthy node agent
-   * that runs the release's runtime and has a free slot. An unreachable node is skipped for the next candidate.
+   * that runs the release's runtime and has a free slot. A node that cannot take the replica is skipped for the next candidate.
    */
   private async place(context: string, source: WorkerSource, onExit: (worker: ManagedWorker) => void): Promise<ManagedWorker> {
     const local = this.processes < this.maxReplicas ? [{ id: 'local', replicas: this.processes }] : []
@@ -45,8 +45,8 @@ export class WorkerPool {
         try { return this.register(await startWorker(context, source, this.options, onExit, this.abort.signal)) } finally { this.localStarting-- }
       }
       if (this.abort.signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
-      try { return this.register(await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit)) } catch (error) {
-        if (!(error instanceof MonoripperError && error.code === 'NODE_UNREACHABLE')) throw error
+      try { return this.register(await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit, this.abort.signal)) } catch (error) {
+        if (!(error instanceof NodeUnavailableError)) throw error
         unreachable = error
       }
     }

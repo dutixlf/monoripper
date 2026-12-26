@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Cluster } from '../../src/cluster'
 import { incompatibility } from '../../src/release'
+import { ca, heartbeat } from '../helpers/cluster'
 import { caFile, sdk, tls, token } from '../helpers/releases'
 
 const built = { bun: '1.3.13', monoripper: 1, elysia: '1.4.30', platform: 'linux', arch: 'x64' }
@@ -22,13 +23,18 @@ test('a newer Bun of the same major runs a release; older ones, other majors and
   expect(incompatibility(built, undefined)).toBeDefined()
 })
 
-test('placement uses the same rule for node agents', () => {
-  const cluster = new Cluster({ tls: tls('server'), caFile, tokenEnv: 'UNUSED' }, token(), { project: 'shop', environment: 'development' }, async () => new Response())
-  const heartbeat = (cluster as unknown as { heartbeat(beat: object): string[] }).heartbeat.bind(cluster)
-  for (const [id, bun] of [['older', '1.3.12'], ['same', '1.3.13'], ['newer', '1.4.5'], ['major', '2.0.0']] as const) {
-    heartbeat({ instance: id, id, url: 'https://127.0.0.1:1/', project: 'shop', environment: 'development', maxReplicas: 1, generation: 0, workers: [], compatibility: { ...built, bun } })
-  }
-  expect(cluster.placeable(built).map(node => node.id).sort()).toEqual(['newer', 'same'])
+test('placement uses the same rule for node agents', async () => {
+  const secret = token()
+  const cluster = new Cluster({ tls: tls('server'), caFile, tokenEnv: 'UNUSED' }, secret, { project: 'shop', environment: 'development' }, async () => new Response())
+  cluster.start()
+  try {
+    for (const [id, bun] of [['older', '1.3.12'], ['same', '1.3.13'], ['newer', '1.4.5'], ['major', '2.0.0']] as const) {
+      const response = await fetch(new URL('/v1/nodes/heartbeat', cluster.url!), { method: 'POST', headers: { 'x-monoripper-cluster-token': secret }, tls: { ca },
+        body: JSON.stringify(heartbeat(id, 'https://127.0.0.1:1/', { compatibility: { ...built, bun } })) })
+      expect(response.status).toBe(200)
+    }
+    expect(cluster.placeable(built).map(node => node.id).sort()).toEqual(['newer', 'same'])
+  } finally { await cluster.stop() }
 })
 
 const other = process.env.MONORIPPER_TEST_OTHER_BUN

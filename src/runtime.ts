@@ -149,7 +149,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         tls: { certFile: resolve(root, options.cluster.tls.certFile), keyFile: resolve(root, options.cluster.tls.keyFile) } },
         credential, { project: state.project, environment: state.environment },
         (request, caller, client) => route(request, undefined, servicesEnvelope(request, caller), client).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED')),
-        () => controller.capacityChanged())
+        () => controller.capacityChanged(), options.http?.maxRequestBodyBytes)
     } catch (error) { await store.close(); throw error } // For example an unreadable CA file: release the state lock.
   }
   const pool = new WorkerPool(options, context => controller.unexpectedExit(context), options.capacity?.maxReplicas ?? 64, cluster)

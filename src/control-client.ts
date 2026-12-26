@@ -1,5 +1,5 @@
 import { controlService, type ControlMethodName } from './control-protocol'
-import { connectGrpc } from './grpc'
+import { connectGrpc, GrpcError, status } from './grpc'
 import { MonoripperError } from './definitions'
 import type { AutoscalePolicy, ControlStatus, Operation, SetContextRequest } from './control-types'
 
@@ -65,7 +65,11 @@ export function createControlClient(options: ControlClientOptions): ControlClien
       while (true) {
         const remaining = Math.ceil(deadline - performance.now())
         if (remaining <= 0) throw new MonoripperError('DEADLINE_EXCEEDED', `Operation ${id} is still running; query it again`)
-        const operation = operationOf(await call<Operation>('GetOperation', { ...scope, id }, Math.min(timeout, remaining)))
+        const operation = operationOf(await call<Operation>('GetOperation', { ...scope, id }, Math.min(timeout, remaining)).catch(error => {
+          // The wait ended, not the controller's own time to answer.
+          if (remaining <= timeout && error instanceof GrpcError && error.code === status.DEADLINE_EXCEEDED) throw new MonoripperError('DEADLINE_EXCEEDED', `Operation ${id} may still be running; query it again`)
+          throw error
+        }))
         if (operation.phase === 'succeeded' || operation.phase === 'failed') return operation
         await Bun.sleep(Math.max(0, Math.min(20, deadline - performance.now())))
       }

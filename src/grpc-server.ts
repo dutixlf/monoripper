@@ -22,7 +22,7 @@ export async function startControlServer(controller: Controller, config: NonNull
       const received = Buffer.from(typeof supplied === 'string' ? supplied : '')
       if (received.length !== expected.length || !timingSafeEqual(received, expected)) throw new GrpcError(status.UNAUTHENTICATED, 'Invalid control credential')
       const input = request as T
-      const scope = controller.status()
+      const scope = controller.store.current
       if (input.project !== scope.project || input.environment !== scope.environment) throw new GrpcError(status.PERMISSION_DENIED, 'Wrong project or environment')
       try { return await run(input) } catch (error) {
         throw error instanceof MonoripperError ? new GrpcError(codes[error.code] ?? status.INTERNAL, error.message) : new GrpcError(status.INTERNAL, 'Control request failed')

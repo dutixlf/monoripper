@@ -34,6 +34,7 @@ const Status = message({
   1: { name: 'project', type: 'string' }, 2: { name: 'environment', type: 'string' }, 3: { name: 'revision', type: 'uint32' },
   4: { name: 'persistent', type: 'bool' }, 5: { name: 'healthy', type: 'bool' }, 6: { name: 'contexts', type: Context, repeated: true },
   7: { name: 'workers', type: Worker, repeated: true }, 8: { name: 'nodes', type: Node, repeated: true },
+  9: { name: 'error', type: Failure },
 })
 const SetAutoscaleRequest = message({
   1: { name: 'project', type: 'string' }, 2: { name: 'environment', type: 'string' }, 3: { name: 'context', type: 'string' },

@@ -127,12 +127,14 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
     if (source.kind !== 'release') { await store.close(); throw new MonoripperError('INVALID_CONFIG', 'cluster requires release mode') }
     const credential = process.env[options.cluster.tokenEnv]
     if (!validToken(credential)) { await store.close(); throw new MonoripperError('INVALID_CONFIG', 'The cluster credential must be 32–512 printable ASCII characters') }
-    const state = store.read()
-    cluster = new Cluster({ ...options.cluster, caFile: resolve(root, options.cluster.caFile),
-      tls: { certFile: resolve(root, options.cluster.tls.certFile), keyFile: resolve(root, options.cluster.tls.keyFile) } },
-      credential, { project: state.project, environment: state.environment },
-      (request, caller) => route(request, undefined, servicesEnvelope(request, caller)).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED')),
-      () => controller.capacityChanged())
+    const state = store.current
+    try {
+      cluster = new Cluster({ ...options.cluster, caFile: resolve(root, options.cluster.caFile),
+        tls: { certFile: resolve(root, options.cluster.tls.certFile), keyFile: resolve(root, options.cluster.tls.keyFile) } },
+        credential, { project: state.project, environment: state.environment },
+        (request, caller) => route(request, undefined, servicesEnvelope(request, caller)).then(response => response ?? publicError(501, 'UPGRADE_NOT_SUPPORTED')),
+        () => controller.capacityChanged())
+    } catch (error) { await store.close(); throw error } // For example an unreadable CA file: release the state lock.
   }
   const pool = new WorkerPool(options, context => controller.unexpectedExit(context), options.capacity?.maxReplicas ?? 64, cluster)
   controller = new Controller(store, pool, options, source)
@@ -290,7 +292,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
           if (path === '/-/healthz') return stopping ? publicError(503, 'SHUTTING_DOWN') : Response.json({ status: 'ok' })
           if (path === '/-/readyz') {
             const { ready, waiting } = readiness()
-            return ready ? Response.json({ status: 'ready' }) : Response.json({ status: 'not_ready', contexts: waiting }, { status: 503 })
+            return ready ? Response.json({ status: 'ready' }) : Response.json({ status: 'not_ready', contexts: waiting, ...(controller.store.healthy ? {} : { storage: 'unavailable' }) }, { status: 503 })
           }
           if (path === '/-/metrics') {
             const { ready, state } = readiness()

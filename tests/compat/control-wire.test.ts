@@ -29,7 +29,7 @@ const samples: Record<ControlMethodName, { request: object[]; response: object[]
       contexts: [{ name: 'a', desiredReplicas: 2, readyReplicas: 1, restarts: 3, error: failure0, release: 'r', servingRelease: 's', lastGoodRelease: 'l', autoscale: policy },
         { name: 'b', desiredReplicas: 0, readyReplicas: 0, restarts: 0 }],
       workers: [{ context: 'a', pid: 4_194_304, ready: true, draining: true, release: 'r', node: 'n' }, { context: 'b', pid: 1, ready: false }],
-      nodes: [{ id: 'n', healthy: true, maxReplicas: 64, replicas: 2, lastSeenMs: Date.now() }] }, {}],
+      nodes: [{ id: 'n', healthy: true, maxReplicas: 64, replicas: 2, lastSeenMs: Date.now() }], error: failure0 }, {}],
   },
   GetOperation: { request: [{ project: 'p', environment: 'e', id: 'id' }, {}], response: [] },
   SetAutoscale: {

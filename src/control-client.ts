@@ -25,7 +25,7 @@ function compact<T extends object>(value: T, keys: string[]): T {
 }
 const operationOf = (value: Operation) => compact(value, ['release', 'step', 'warning', 'origin'])
 const statusOf = (value: ControlStatus): ControlStatus => ({
-  ...value,
+  ...compact(value, ['error']),
   contexts: value.contexts.map(context => compact(context, ['release', 'servingRelease', 'lastGoodRelease', 'autoscale'])),
   workers: value.workers.map(worker => compact(worker, ['release', 'node'])),
   ...(value.nodes?.length ? {} : { nodes: undefined }),

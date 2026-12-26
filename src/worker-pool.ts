@@ -7,6 +7,8 @@ import type { AssignmentSettings, Cluster } from './cluster'
 export class WorkerPool {
   private workers: ManagedWorker[] = []
   private localStarting = 0
+  /** Slots promised to running starts whose processes do not exist yet, so contexts starting in parallel cannot split the last ones. */
+  private reserved = 0
   private abort = new AbortController()
   constructor(private options: RuntimeOptions, private onUnexpectedExit: (context: string) => void, readonly maxReplicas = 64, private cluster?: Cluster) {}
   ready(context: string) { return this.workers.filter(worker => worker.context === context && worker.published && !worker.exited && !worker.draining) }
@@ -33,42 +35,66 @@ export class WorkerPool {
     const local = this.processes < this.maxReplicas ? [{ id: 'local', replicas: this.processes }] : []
     const remote = source.release ? this.cluster?.placeable(source.compatibility) ?? [] : []
     const choices = [...local, ...remote].sort((a, b) => a.replicas - b.replicas || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    if (!choices.length) throw new MonoripperError('CAPACITY_EXCEEDED', 'No node has replica capacity for another process')
+    if (!choices.length) throw new MonoripperError('CAPACITY_EXCEEDED', `No node has replica capacity for another ${context} process`)
     let unreachable: unknown
     for (const choice of choices) {
       if (choice.id === 'local') {
         this.localStarting++
-        try { return await startWorker(context, source, this.options, onExit, this.abort.signal) } finally { this.localStarting-- }
+        try { return this.register(await startWorker(context, source, this.options, onExit, this.abort.signal)) } finally { this.localStarting-- }
       }
       if (this.abort.signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
-      try { return await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit) } catch (error) {
+      try { return this.register(await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit)) } catch (error) {
         if (!(error instanceof MonoripperError && error.code === 'NODE_UNREACHABLE')) throw error
         unreachable = error
       }
     }
     throw unreachable
   }
+  /** Counts a started process in the same step that ends its start, so capacity checks see it exactly once. */
+  private register(worker: ManagedWorker) {
+    if (!worker.exited) this.workers.push(worker)
+    return worker
+  }
   cancelStarts() { this.abort.abort() }
   byServicesToken(token: string) { return token ? this.workers.find(worker => worker.servicesToken === token && !worker.exited) : undefined }
 
-  /** Starts ready but unpublished replicas. On any failure the started ones are stopped and the error is rethrown. */
+  /** Processes that could still start for this source, here and on node agents. */
+  free(compatibility?: WorkerSource['compatibility']) {
+    const remote = this.cluster?.placeable(compatibility).reduce((sum, node) => sum + node.free, 0) ?? 0
+    return Math.max(0, Math.max(0, this.maxReplicas - this.processes) + remote - this.reserved)
+  }
+
+  /**
+   * Starts ready but unpublished replicas. Capacity for all of them is reserved first, so a start that cannot fit fails
+   * before it launches anything. On any failure the started ones are stopped and the error is rethrown.
+   */
   async startCandidates(context: string, count: number, source: WorkerSource): Promise<ManagedWorker[]> {
+    const free = this.free(source.release ? source.compatibility : undefined)
+    if (count > free) throw new MonoripperError('CAPACITY_EXCEEDED', `${context} needs ${count} more processes, but only ${free} can start (capacity.maxReplicas is ${this.maxReplicas})`)
     const candidates: ManagedWorker[] = []
+    let pending = count
+    this.reserved += pending
     try {
       while (candidates.length < count) {
-        const worker = await this.place(context, source, exited => {
+        const placing = this.place(context, source, exited => {
           this.workers = this.workers.filter(item => item !== exited)
           if (exited.published && !exited.draining) this.onUnexpectedExit(exited.context)
         })
-        candidates.push(worker)
-        if (!worker.exited) this.workers.push(worker)
+        // place() has already counted the starting process, so its reservation ends here, before the first await.
+        pending--; this.reserved--
+        candidates.push(await placing)
       }
-      if (candidates.some(worker => worker.exited)) throw new MonoripperError('CONTEXT_START_FAILED', 'Candidate exited before publication')
+      this.assertAlive(candidates)
       return candidates
     } catch (error) {
       await this.stopCandidates(candidates)
       throw error
-    }
+    } finally { this.reserved -= pending }
+  }
+
+  private assertAlive(candidates: ManagedWorker[]) {
+    const dead = candidates.find(worker => worker.exited)
+    if (dead) throw new MonoripperError('CONTEXT_START_FAILED', `${dead.context} replica exited before it received traffic`)
   }
 
   async stopCandidates(candidates: ManagedWorker[]) {
@@ -79,8 +105,10 @@ export class WorkerPool {
   /**
    * Publishes candidates and withdraws the context's previous ready replicas in one synchronous step,
    * so no request can observe a mixed or empty serving set. Returns the withdrawn replicas for draining.
+   * Throws without changing anything when a candidate died since it became ready: its exit was not reported as a crash.
    */
   switchTo(context: string, candidates: ManagedWorker[]): ManagedWorker[] {
+    this.assertAlive(candidates)
     const previous = this.ready(context).filter(worker => !candidates.includes(worker))
     for (const worker of previous) worker.draining = true
     for (const worker of candidates) worker.published = true
@@ -97,6 +125,7 @@ export class WorkerPool {
   async scale(context: string, count: number, source: WorkerSource): Promise<void> {
     const missing = Math.max(0, count - this.ready(context).length)
     const candidates = missing ? await this.startCandidates(context, missing, source) : []
+    try { this.assertAlive(candidates) } catch (error) { await this.stopCandidates(candidates); throw error }
     for (const worker of candidates) worker.published = true
     // Replicas of another release (after a failed deployment restored its predecessor) are withdrawn first.
     const ready = this.ready(context)
@@ -104,6 +133,18 @@ export class WorkerPool {
     const withdrawn = ordered.slice(0, Math.max(0, ready.length - count))
     for (const worker of withdrawn) worker.draining = true // Withdraw synchronously before any await.
     await this.drainAll(withdrawn)
+  }
+
+  /**
+   * Adds missing replicas one by one and publishes each as soon as it is ready, so a failure or missing capacity
+   * keeps the ones that did start. Each missing replica is tried once.
+   */
+  async fill(context: string, count: number, source: WorkerSource): Promise<void> {
+    for (let missing = count - this.ready(context).length; missing > 0; missing--) {
+      const [worker] = await this.startCandidates(context, 1, source)
+      this.assertAlive([worker!])
+      worker!.published = true
+    }
   }
 
   async stop(): Promise<void> {

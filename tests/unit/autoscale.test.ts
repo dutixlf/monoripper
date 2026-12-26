@@ -37,8 +37,8 @@ describe('autoscale decision', () => {
   })
 
   test('a long quiet window with many samples does not overflow the stack', () => {
-    const samples = Array.from({ length: 500_000 }, (_, index) => ({ at: index, inFlight: 0 }))
-    expect(decide({ ...base, current: 5, samples, now: 500_000, settings: { ...settings, intervalMs: 1, downWindowMs: 500_000 } })).toEqual({ replicas: 3, reason: 'quiet' })
+    const samples = Array.from({ length: 1_000_000 }, (_, index) => ({ at: index, inFlight: 0 }))
+    expect(decide({ ...base, current: 5, samples, now: 1_000_000, settings: { ...settings, intervalMs: 1, downWindowMs: 1_000_000 } })).toEqual({ replicas: 3, reason: 'quiet' })
   })
 
   test('brings a count outside a changed policy back within bounds immediately', () => {

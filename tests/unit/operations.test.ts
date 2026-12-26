@@ -39,6 +39,15 @@ test('metric samples distinguish label contents from injected names and reject m
   }
 })
 
+test('metric samples accept every value and spacing the text format allows', () => {
+  const families = new Map()
+  const text = ['g Infinity', 'g -Infinity', 'g Nan', 'g {a="1"} 1', 'g{a="2"}1', 'g{ a = "3" , } +Inf -5', 'g\t{a="}"}\t1e+21'].join('\n')
+  expect(merge(families, text, { context: 'c', worker: '1' })).toBe(true)
+  const own = 'g{context="c",worker="1"'
+  expect(families.get('g').samples).toEqual([`${own}} Infinity`, `${own}} -Infinity`, `${own}} Nan`, `${own},a="1"} 1`, `${own},a="2"} 1`, `${own},a = "3" } +Inf -5`, `${own},a="}"} 1e+21`])
+  for (const sample of ['g', 'g{a="1"}', 'g 1 1.5', 'g{a="1"} 1 # {trace_id="x"} 1', 'g{a="1",a="2"} 1', 'g +NaN']) expect(merge(new Map(), sample, { context: 'c', worker: '1' }), sample).toBe(false)
+})
+
 test('worker log framing preserves JSON objects, wraps text and bounds line length', async () => {
   expect(JSON.parse(workerLine('{"level":30,"msg":"m","context":"spoof"}', 'ctx', 7, 'stdout'))).toEqual({ level: 30, msg: 'm', context: 'ctx', worker: 7 })
   expect(JSON.parse(workerLine('[1]', 'ctx', 7, 'stderr'))).toMatchObject({ level: 'error', msg: '[1]', context: 'ctx', worker: 7 })

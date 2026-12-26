@@ -113,23 +113,20 @@ async function scrape(target: ScrapeTarget): Promise<string | undefined> {
 
 /** Splits `name{labels} value` respecting quoted label values. */
 function parseSample(line: string): { name: string; labels: string; rest: string } | undefined {
-  const brace = line.indexOf('{')
-  const space = line.search(/[ \t]/)
-  if (brace < 0 || (space >= 0 && space < brace)) {
-    if (space < 0) return undefined
-    return { name: line.slice(0, space), labels: '', rest: line.slice(space) }
-  }
+  const [start, name, brace] = /^([^\s{]+)[ \t]*(\{)?/.exec(line) ?? []
+  if (!start || !name) return undefined
+  if (!brace) return { name, labels: '', rest: line.slice(name.length) }
   let quoted = false
-  for (let index = brace + 1; index < line.length; index++) {
+  for (let index = start.length; index < line.length; index++) {
     const char = line[index]
     if (quoted && char === '\\') { index++; continue }
     if (char === '"') quoted = !quoted
-    else if (char === '}' && !quoted) return { name: line.slice(0, brace), labels: line.slice(brace + 1, index).trim().replace(/,$/, ''), rest: line.slice(index + 1) }
+    else if (char === '}' && !quoted) return { name, labels: line.slice(start.length, index).trim().replace(/,$/, ''), rest: ' ' + line.slice(index + 1).trimStart() }
   }
   return undefined
 }
 
-const sampleValue = /^[ \t]+(?:[+-]?(?:Inf|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|NaN)(?:[ \t]+[+-]?\d+)?$/i
+const sampleValue = /^[ \t]+(?:[+-]?(?:Inf(?:inity)?|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|NaN)(?:[ \t]+[+-]?\d+)?$/i
 
 /** Check actual label names, never commas or equals signs inside quoted values. */
 function validLabels(labels: string): boolean {

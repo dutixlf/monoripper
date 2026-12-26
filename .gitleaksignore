@@ -5,3 +5,4 @@
 # Sec-WebSocket-Key values are public handshake nonces, not credentials.
 03c07ee28a561e3dfb58a34187362dd3c7fe5588:tests/e2e/websocket.test.ts:generic-api-key:43
 03c07ee28a561e3dfb58a34187362dd3c7fe5588:tests/e2e/websocket.test.ts:generic-api-key:87
+406382d30b6579c4e6d60f9897e04d7a5cba936e:tests/e2e/node-websocket.test.ts:generic-api-key:10

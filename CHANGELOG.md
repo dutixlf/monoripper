@@ -48,6 +48,7 @@
 
 ### Gateway
 
+- Conflicting response framing, invalid chunk delimiters and malformed trailer lines fail the exchange instead of ending it normally.
 - Completed HTTP requests and streams no longer leave abort listeners on the client signal.
 - A traceparent with version ff or an all-zero parent ID starts a fresh trace.
 - The gateway removes all X-Forwarded-* headers from untrusted peers, including X-Forwarded-Server and X-Forwarded-SSL.

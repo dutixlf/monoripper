@@ -230,10 +230,11 @@ export class Exchange {
     const { headers } = head
     if (/(?:^|,)\s*close\s*(?:,|$)/i.test(headers.get('connection') ?? '')) this.reusable = false
     const encoding = headers.get('transfer-encoding'), length = headers.get('content-length')
+    if (encoding !== null && length !== null) throw new Error('Ambiguous response framing')
     if (encoding !== null && encoding.trim().toLowerCase() !== 'chunked') throw new Error('Unsupported transfer encoding')
     if (length !== null && !/^\d{1,15}$/.test(length)) throw new Error('Malformed content length')
     if (this.request.method === 'HEAD' || head.status === 204 || head.status === 304) this.finish()
-    else if (encoding !== null) { headers.delete('content-length'); this.mode = 'size' }
+    else if (encoding !== null) this.mode = 'size'
     else if (length !== null) { this.left = Number(length); if (!this.left) this.finish() }
     else { this.mode = 'close'; this.reusable = false }
     if (rest.length) this.parse(rest); else if (this.complete) this.settle()
@@ -256,7 +257,8 @@ export class Exchange {
       if (this.line.length > maxLine) throw new Error('Chunk line too long')
       if (newline < 0) { at = chunk.length; break }
       at = newline + 1
-      const line = this.line.replace(/\r$/, '')
+      if (!this.line.endsWith('\r')) throw new Error('Malformed chunk delimiter')
+      const line = this.line.slice(0, -1)
       this.line = ''
       if (this.mode === 'size') {
         const size = /^([0-9a-f]{1,12})\s*(?:;.*)?$/i.exec(line)
@@ -267,6 +269,7 @@ export class Exchange {
         if (line) throw new Error('Malformed chunk')
         this.mode = 'size'
       } else if (!line) this.finish() // Trailers are dropped.
+      else if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+:[^\r\n]*$/.test(line)) throw new Error('Malformed trailer')
     }
     // Bytes after the message belong to nobody.
     if (at < chunk.length) this.reusable = false

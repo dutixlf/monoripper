@@ -100,7 +100,12 @@ export interface RuntimeSettings {
   /** `json` pipes worker output into one JSON object per line with `context` and `worker` fields. */
   logging?: { format?: 'text' | 'json' }
   lifecycle?: { startupTimeoutMs?: number; shutdownTimeoutMs?: number; requestTimeoutMs?: number }
-  recovery?: { maxRestarts?: number; backoffMs?: number }
+  /**
+   * Replacement of crashed replicas, per context. Delays double from `backoffMs` (100) up to `maxBackoffMs` (30000). After `maxRestarts` (3)
+   * attempts status reports RESTART_BUDGET_EXHAUSTED and attempts continue every `maxBackoffMs`. All replicas ready for `resetAfterMs` (60000)
+   * without an exit reset the count. `maxRestarts: 0` disables automatic recovery.
+   */
+  recovery?: { maxRestarts?: number; backoffMs?: number; maxBackoffMs?: number; resetAfterMs?: number }
   environment?: string
   dataDir?: string
   /** Without `tls`, control binds loopback only. With it, any host is allowed and clients must verify the certificate. */

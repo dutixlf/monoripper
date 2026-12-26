@@ -3,8 +3,10 @@ import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { MonoripperError, type AppDefinition, type ReleaseRuntimeConfig, type ReleaseServeOptions, type RuntimeConfig, type RuntimeSettings, type ServeOptions } from './definitions'
 
-type Settings = RuntimeSettings & { release?: unknown; registry?: ReleaseRuntimeConfig['registry'] }
 import { validateApp } from './ownership'
+import { defaultAutoscale } from './autoscale'
+
+type Settings = RuntimeSettings & { app?: unknown; release?: unknown; registry?: ReleaseRuntimeConfig['registry'] }
 
 export function assertKeys(value: unknown, allowed: readonly string[], label: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonoripperError('INVALID_CONFIG', `${label} must be an object`)
@@ -13,7 +15,7 @@ export function assertKeys(value: unknown, allowed: readonly string[], label: st
 
 function positive(value: number | undefined, name: string, allowZero = false): void {
   if (value !== undefined && (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1) || value > 0x7fffffff)) {
-    throw new MonoripperError('INVALID_CONFIG', `Invalid ${name}`)
+    throw new MonoripperError('INVALID_CONFIG', `Invalid ${name}: expected an integer from ${allowZero ? 0 : 1} to ${0x7fffffff}`)
   }
 }
 
@@ -22,11 +24,15 @@ export function validateRuntimeConfig(config: Settings): void {
   if (config.environment !== undefined && (typeof config.environment !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(config.environment))) throw new MonoripperError('INVALID_CONFIG', 'Invalid environment')
   if (config.dataDir !== undefined && (typeof config.dataDir !== 'string' || !config.dataDir)) throw new MonoripperError('INVALID_CONFIG', 'Invalid dataDir')
   if (config.recovery !== undefined) {
-    assertKeys(config.recovery, ['maxRestarts', 'backoffMs'], 'recovery')
+    assertKeys(config.recovery, ['maxRestarts', 'backoffMs', 'maxBackoffMs', 'resetAfterMs'], 'recovery')
     positive(config.recovery.maxRestarts, 'recovery.maxRestarts', true)
     positive(config.recovery.backoffMs, 'recovery.backoffMs')
+    positive(config.recovery.maxBackoffMs, 'recovery.maxBackoffMs')
+    positive(config.recovery.resetAfterMs, 'recovery.resetAfterMs')
+    if (config.recovery.maxBackoffMs !== undefined && config.recovery.maxBackoffMs < (config.recovery.backoffMs ?? 100)) throw new MonoripperError('INVALID_CONFIG', 'recovery.maxBackoffMs must be at least backoffMs')
     if ((config.recovery.maxRestarts ?? 0) > 100) throw new MonoripperError('INVALID_CONFIG', 'recovery.maxRestarts exceeds 100')
   }
+  if (config.app !== undefined && (config.registry || config.cluster)) throw new MonoripperError('INVALID_CONFIG', 'registry and cluster apply to release mode only')
   if (config.release !== undefined && (typeof config.release !== 'string' || !config.release)) throw new MonoripperError('INVALID_CONFIG', 'release must be a release path or <project>@sha256:<hex>')
   if (config.registry !== undefined) {
     assertKeys(config.registry, ['url', 'tokenEnv', 'caFile'], 'registry')
@@ -41,6 +47,10 @@ export function validateRuntimeConfig(config: Settings): void {
   if (config.autoscale !== undefined) {
     assertKeys(config.autoscale, ['intervalMs', 'upWindowMs', 'downWindowMs', 'cooldownMs', 'maxStep'], 'autoscale')
     for (const [name, value] of Object.entries(config.autoscale)) positive(value, `autoscale.${name}`)
+    const { intervalMs = defaultAutoscale.intervalMs, upWindowMs = defaultAutoscale.upWindowMs, downWindowMs = defaultAutoscale.downWindowMs } = config.autoscale
+    if (upWindowMs < intervalMs || downWindowMs < Math.max(upWindowMs, intervalMs * 2)) {
+      throw new MonoripperError('INVALID_CONFIG', 'autoscale needs intervalMs <= upWindowMs <= downWindowMs and downWindowMs >= 2 x intervalMs; other windows never collect enough samples to scale')
+    }
   }
   if (config.cluster !== undefined) {
     assertKeys(config.cluster, ['host', 'port', 'tls', 'caFile', 'tokenEnv', 'heartbeatTimeoutMs'], 'cluster')
@@ -113,7 +123,7 @@ export function validateRuntimeConfig(config: Settings): void {
     positive(selected.replicas, `initial.${name}.replicas`, true)
     replicas += selected.replicas
   }
-  if (replicas > 64) throw new MonoripperError('INVALID_CONFIG', 'Prototype limit: 64 total replicas')
+  if (replicas > 64) throw new MonoripperError('INVALID_CONFIG', 'initial exceeds 64 total replicas')
 }
 
 /** Parses IP and CIDR entries; IPv4-mapped IPv6 peers are normalized before lookup. */
@@ -173,7 +183,6 @@ export async function loadRuntimeConfig(filename: string, overrides: Partial<Run
   const base = dirname(path)
   if ((config.app === undefined) === (config.release === undefined)) throw new MonoripperError('INVALID_CONFIG', 'Set exactly one of config.app (source mode) and config.release (release mode)')
   if (config.app !== undefined && (typeof config.app !== 'string' || !config.app)) throw new MonoripperError('INVALID_CONFIG', 'config.app must be a manifest path')
-  if (config.app !== undefined && (config.registry || config.cluster)) throw new MonoripperError('INVALID_CONFIG', 'registry and cluster apply to release mode only')
   const reference = config.release as string | undefined
   const files = {
     ...(reference && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}@sha256:/.test(reference) ? { release: resolve(base, reference) } : {}),

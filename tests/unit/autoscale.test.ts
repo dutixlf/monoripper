@@ -36,6 +36,11 @@ describe('autoscale decision', () => {
     expect(decide({ ...base, current: 1, samples: series(base.now, quiet) })).toBeUndefined()
   })
 
+  test('a long quiet window with many samples does not overflow the stack', () => {
+    const samples = Array.from({ length: 500_000 }, (_, index) => ({ at: index, inFlight: 0 }))
+    expect(decide({ ...base, current: 5, samples, now: 500_000, settings: { ...settings, intervalMs: 1, downWindowMs: 500_000 } })).toEqual({ replicas: 3, reason: 'quiet' })
+  })
+
   test('brings a count outside a changed policy back within bounds immediately', () => {
     expect(decide({ ...base, current: 9, lastChange: base.now, samples: [] })).toEqual({ replicas: 7, reason: 'max' })
     expect(decide({ ...base, policy: { ...policy, min: 4 }, current: 1, lastChange: base.now, samples: [] })).toEqual({ replicas: 3, reason: 'min' })

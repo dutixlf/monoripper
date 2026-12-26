@@ -24,7 +24,7 @@ export function owns(rules: Ownership[], method: string, path: string): boolean 
 }
 
 export function validateApp(app: AppDefinition): void {
-  if (!app || typeof app !== 'object' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(app.project)) fail('Invalid project name')
+  if (!app || typeof app !== 'object' || typeof app.project !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(app.project)) fail('Invalid project name')
   if (!app.contexts || typeof app.contexts !== 'object' || !Object.keys(app.contexts).length) fail('No contexts declared')
   const previous: { name: string; rule: Ownership }[] = []
   for (const [name, context] of Object.entries(app.contexts)) {

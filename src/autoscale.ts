@@ -12,7 +12,7 @@ export interface Decision { replicas: number; reason: 'min' | 'max' | 'load' | '
  * capacity hold the count; every change moves at most `maxStep` and stays within the policy.
  */
 export function decide(input: {
-  policy: AutoscalePolicy; current: number; samples: Sample[]; now: number; lastChange: number | undefined
+  policy: Readonly<AutoscalePolicy>; current: number; samples: Sample[]; now: number; lastChange: number | undefined
   /** Replicas that could still be added on currently available nodes. */
   free: number
   settings: AutoscaleSettings
@@ -40,7 +40,7 @@ export function decide(input: {
     }
   }
   if (covers(settings.downWindowMs)) {
-    const peak = Math.max(...within(settings.downWindowMs).map(sample => sample.inFlight))
+    const peak = within(settings.downWindowMs).reduce((max, sample) => Math.max(max, sample.inFlight), 0)
     const wanted = need(peak)
     if (wanted < current) return { replicas: step(wanted), reason: 'quiet' }
   }
@@ -51,10 +51,12 @@ export function decide(input: {
 export class Autoscaler {
   private samples = new Map<string, Sample[]>()
   private changed = new Map<string, number>()
+  /** Contexts whose last scaling failed, with the time they may be scaled again. */
+  private held = new Map<string, number>()
   private timer?: ReturnType<typeof setInterval>
   private running = false
   constructor(private settings: AutoscaleSettings, private hooks: {
-    policies(): Record<string, AutoscalePolicy>
+    policies(): Readonly<Record<string, Readonly<AutoscalePolicy>>>
     current(context: string): number
     inFlight(context: string): number
     free(context: string): number
@@ -62,8 +64,14 @@ export class Autoscaler {
     apply(context: string, replicas: number): Promise<void>
   }, private now: () => number = () => performance.now()) {}
 
-  start() { this.timer = setInterval(() => void this.tick(), this.settings.intervalMs) }
+  start() {
+    this.timer = setInterval(() => {
+      this.tick().catch(error => console.error(`[monoripper] Autoscaler round failed: ${error instanceof Error ? error.message : 'unknown error'}`))
+    }, this.settings.intervalMs)
+  }
   stop() { clearInterval(this.timer) }
+  /** An accepted change did not succeed. Wait one cooldown, even below min or above max, instead of retrying every interval. */
+  failed(context: string) { this.held.set(context, this.now() + this.settings.cooldownMs) }
 
   /** One sampling and decision round; exposed for deterministic tests. */
   async tick(): Promise<void> {
@@ -72,19 +80,19 @@ export class Autoscaler {
     try {
       const now = this.now()
       const policies = this.hooks.policies()
-      for (const context of this.samples.keys()) if (!policies[context]) { this.samples.delete(context); this.changed.delete(context) }
+      for (const context of this.samples.keys()) if (!policies[context]) { this.samples.delete(context); this.changed.delete(context); this.held.delete(context) }
       for (const [context, policy] of Object.entries(policies)) {
         const samples = (this.samples.get(context) ?? []).filter(sample => now - sample.at <= this.settings.downWindowMs)
         samples.push({ at: now, inFlight: this.hooks.inFlight(context) })
         this.samples.set(context, samples)
-        if (this.hooks.busy(context)) continue
+        if (this.hooks.busy(context) || now < (this.held.get(context) ?? 0)) continue
         const decision = decide({ policy, current: this.hooks.current(context), samples, now, lastChange: this.changed.get(context),
           free: this.hooks.free(context), settings: this.settings })
         if (!decision) continue
         try {
           await this.hooks.apply(context, decision.replicas)
           this.changed.set(context, now)
-        } catch { /* conflicts with an operator change or a failed start are retried next round */ }
+        } catch { /* a conflict with an operator change is retried next round; failed starts report through failed() */ }
       }
     } finally { this.running = false }
   }

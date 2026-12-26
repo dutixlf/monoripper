@@ -45,6 +45,24 @@
 - Archives with content after the end marker are rejected.
 - Published type declarations work with `moduleResolution: NodeNext`.
 - `monoripper --version` and `monoripper <command> --help`.
+### Gateway
+
+- **Breaking:** `lifecycle.requestTimeoutMs` bounds the time to response headers, not the response body. The body is bounded by the new `lifecycle.streamIdleTimeoutMs`
+  (300000, 0 disables it): it is cut when neither the replica sent nor the client took a byte for that long. Server-Sent Events and long downloads now work.
+- A handler slower than 10 seconds no longer gets 502, and values above 30 seconds and above 5 minutes work. Bun's own timeouts applied before.
+- A response body that is cut (replica died, silence, drain) no longer looks complete: the client connection closes without the final chunk. On Bun 1.3 this takes up to 4 seconds.
+- **Breaking:** drain ends response bodies that are still open shortly before `shutdownTimeoutMs` and then stops the replica cleanly. Before, one open stream caused SIGKILL and `SHUTDOWN_TIMEOUT`.
+  A handler that never returns no longer prevents stop hooks and resource cleanup.
+- The gateway never sends a request to a replica twice. On Bun 1.3 a POST was repeated when its pooled connection died.
+- More than 256 requests and streams can be open at once.
+- `Content-Length` is kept for responses that arrive whole, and HEAD responses without a length no longer claim 0.
+- Security: WebSocket connections to node agents verify the certificate before sending the cluster credential. On Bun 1.3 an untrusted certificate was accepted.
+- Security: on Bun 1.3 a crafted `Host` header could replace the path the gateway routes. Malformed `Host` headers now get 400 `INVALID_HOST`.
+- Chunked uploads above `maxRequestBodyBytes` get 413 on Bun 1.3 too. A client that disconnects before the response counts as status 499 in metrics, not 502.
+- A stalled WebSocket client gives its connection slot back when its replica dies, instead of at the idle timeout.
+- With `logging.format: 'json'`, a closed output pipe no longer ends the runtime, and a stalled one costs at most 8 MiB; dropped lines are counted. A rejecting async `onDiagnostic` no longer ends the runtime.
+- `X-Forwarded-For` and `X-Real-IP` entries with a port resolve to the address.
+- New metric `monoripper_http_bodies_cut_total{context,reason}`.
 
 ## 0.2.0-prototype
 

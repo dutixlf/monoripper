@@ -4,10 +4,13 @@ set -euo pipefail
 land="$(cd "$(dirname "$0")" && pwd)/land-branch.sh"
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
-unset GIT_BIGPOWERS_LAND
+unset GIT_BIGPOWERS_LAND MONORIPPER_PRIVATE_PATTERNS
 mkdir "$sandbox/bin"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$LAND_TEST_VERIFY_LOG"' 'if [ "${LAND_TEST_DIRTY:-0}" = 1 ]; then echo changed >> content; fi' '[ "${LAND_TEST_VERIFY_FAIL:-0}" = 0 ]' > "$sandbox/bin/bun"
-chmod +x "$sandbox/bin/bun"
+# Records its arguments and reports a finding when the scanned commits contain the marker.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$LAND_TEST_SCAN_LOG"' \
+  'if [ "$1" = stdin ]; then ! grep -q LEAK-MARKER; else ! git log -p | grep -q LEAK-MARKER; fi' > "$sandbox/bin/gitleaks"
+chmod +x "$sandbox/bin/bun" "$sandbox/bin/gitleaks"
 export PATH="$sandbox/bin:$PATH"
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
@@ -32,7 +35,8 @@ setup() {
   git commit -qam 'feat: add fixture change'
   tip=$(git rev-parse HEAD)
   export LAND_TEST_VERIFY_LOG="$sandbox/$case_name.verify"
-  unset LAND_TEST_VERIFY_FAIL LAND_TEST_DIRTY
+  export LAND_TEST_SCAN_LOG="$sandbox/$case_name.scan"
+  unset LAND_TEST_VERIFY_FAIL LAND_TEST_DIRTY MONORIPPER_PRIVATE_PATTERNS
 }
 run_land() { bash "$land" feature/test > "$sandbox/$case_name.output" 2>&1; }
 remote_sha() { git --git-dir="$remote" rev-parse refs/heads/main; }
@@ -49,6 +53,8 @@ for mode in bootstrap existing; do
   [ "$(git rev-parse 'main@{upstream}')" = "$tip" ] || fail "$mode did not set main upstream"
   [ "$(git rev-parse feature/test)" = "$tip" ] || fail "$mode lost the source branch"
   [ "$(wc -l < "$LAND_TEST_VERIFY_LOG")" -eq 5 ] || fail "$mode skipped verification"
+  grep -qF -- "--log-opts=$tip" "$LAND_TEST_SCAN_LOG" || fail "$mode did not scan the published commit"
+  grep -q '^stdin ' "$LAND_TEST_SCAN_LOG" || fail "$mode did not scan commit messages"
   printf 'PASS: %s fast-forward landing\n' "$mode"
 done
 
@@ -67,6 +73,46 @@ setup changed-by-check
 export LAND_TEST_DIRTY=1
 reject_before_switch
 echo 'PASS: verification cannot publish a modified working tree'
+
+setup leaked-secret
+printf 'LEAK-MARKER\n' >> content
+git commit -qam 'feat: leak'
+printf 'base\nfeature\n' > content
+git commit -qam 'fix: remove it from the tree only'
+reject_before_switch
+echo 'PASS: secret in an intermediate commit refused'
+
+setup leaked-message
+git commit -q --allow-empty -m 'chore: LEAK-MARKER'
+reject_before_switch
+echo 'PASS: secret in a commit message refused'
+
+setup private-pattern
+printf 'Private-Name\n' >> content
+git commit -qam 'feat: mention a private name'
+printf 'private-name\n' > "$sandbox/patterns"
+export MONORIPPER_PRIVATE_PATTERNS="$sandbox/patterns"
+reject_before_switch
+if grep -qi 'private-name' "$sandbox/$case_name.output"; then fail 'the scan printed private text'; fi
+echo 'PASS: private pattern refused without printing it'
+
+setup private-message
+git commit -q --allow-empty -m 'chore: subject' -m '- detail about Private-Name'
+export MONORIPPER_PRIVATE_PATTERNS="$sandbox/patterns"
+reject_before_switch
+echo 'PASS: private pattern in a commit body refused'
+
+setup missing-scanner
+mkdir "$sandbox/no-scanner"
+for tool in bash git awk dirname grep; do ln -s "$(command -v "$tool")" "$sandbox/no-scanner/$tool"; done
+cp "$sandbox/bin/bun" "$sandbox/no-scanner/bun"
+saved_path=$PATH
+export PATH="$sandbox/no-scanner"
+if bash "$land" feature/test > "$sandbox/$case_name.output" 2>&1; then PATH=$saved_path; fail 'landed without a scanner'; fi
+export PATH=$saved_path
+grep -q 'gitleaks 8.19 or newer is required' "$sandbox/$case_name.output" || fail 'missing scanner was not reported'
+[ "$(remote_sha)" = "$base" ] || fail 'missing scanner changed remote main'
+echo 'PASS: missing scanner refused'
 
 setup local-divergence
 git switch -q main

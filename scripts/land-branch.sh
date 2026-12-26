@@ -3,6 +3,7 @@
 # Preserves commits, supports an absent remote main, and never force-pushes or deletes refs.
 set -euo pipefail
 
+scripts=$(cd "$(dirname "$0")" && pwd)
 deny() { printf 'Landing refused: %s\n' "$*" >&2; exit 1; }
 feature=${1:-}
 [ "$#" -eq 1 ] && [ -n "$feature" ] || deny 'usage: bash scripts/land-branch.sh <feature-branch>'
@@ -34,6 +35,7 @@ bun run test:package
 bun run check:specs
 bun run test:landing
 git diff --check
+bash "$scripts/check-secrets.sh" "$tip" || deny 'secret scan failed'
 [ "$(git branch --show-current)" = "$feature" ] && [ "$(git rev-parse HEAD)" = "$tip" ] || deny 'source changed during verification'
 [ -z "$(git status --porcelain)" ] || deny 'verification changed the working tree'
 [ "$(git remote get-url origin)" = "$origin" ] && [ "$(git remote get-url --push --all origin)" = "$origin" ] || deny 'origin changed during verification'

@@ -1,0 +1,7 @@
+# Reviewed findings, by exact fingerprint. Do not add path or rule wildcards.
+# Test-only TLS keys; the CA key that signed server.crt was discarded (tests/fixtures/tls/README.md).
+2ed577825b5881a4be279e482a649884deed807d:tests/fixtures/tls/server.key:private-key:1
+2ed577825b5881a4be279e482a649884deed807d:tests/fixtures/tls/other.key:private-key:1
+# Sec-WebSocket-Key values are public handshake nonces, not credentials.
+03c07ee28a561e3dfb58a34187362dd3c7fe5588:tests/e2e/websocket.test.ts:generic-api-key:43
+03c07ee28a561e3dfb58a34187362dd3c7fe5588:tests/e2e/websocket.test.ts:generic-api-key:87

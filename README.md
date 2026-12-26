@@ -290,7 +290,8 @@ Only after user authorization, from a clean feature branch:
 bash scripts/land-branch.sh feat/local-control
 ```
 
-The workflow runs typecheck, tests, package smoke, specs checks, and its own Git regression tests.
+The workflow runs typecheck, tests, package smoke, specs checks, its own Git regression tests, and a secret scan.
+The scan (`scripts/check-secrets.sh`) needs [gitleaks](https://github.com/gitleaks/gitleaks) and covers the whole history and commit messages; without gitleaks nothing is pushed.
 It then performs only a fast-forward and a normal atomic push of the verified commit to `main` and the source branch.
 The first push without an existing `origin/main` is supported. History and the feature branch are preserved.
 No force push, reset, or Git-guard disablement is used. Origin fetch/push URLs must match.

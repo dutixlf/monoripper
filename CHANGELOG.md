@@ -10,6 +10,7 @@
 - **Breaking:** `recovery.maxRestarts` no longer ends recovery. Delays double up to the new `recovery.maxBackoffMs` (30000), exhaustion is reported and attempts continue at that delay, and the count resets after
   `recovery.resetAfterMs` (60000) of stable running. `maxRestarts: 0` still disables recovery.
 - Contexts no longer wait for each other: a slow deployment or drain of one does not delay recovery, scaling or deployments of another.
+- During a state write outage, recovery uses the live replica count target. A completed switch only retries its state write, so a later worker failure cannot roll routes back under live replicas.
 - A failed state write no longer needs a restart: crash recovery goes on, `status` and `/-/readyz` name the problem, and changes are accepted again once storage works. `Status` has a new `error` field (9) in `control.proto`.
 - A replica that dies between readiness and the routing switch fails the deployment instead of leaving the context short of replicas. A replica that dies during an operation is replaced afterwards.
 - Recovery keeps the replicas that start when others cannot. A start that cannot fit `capacity.maxReplicas` fails before launching processes.

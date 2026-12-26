@@ -28,6 +28,8 @@ interface Route { owns: Ownership[]; release?: string }
 export class Controller {
   /** The last queued lifecycle change of each context that has one. */
   private jobs = new Map<string, Promise<void>>()
+  /** Changes already made to live workers whose final state write may need retrying. */
+  private applied = new Map<string, ControlError | undefined>()
   private closing = false
   private recoveries = new Map<string, Recovery>()
   /** Contexts that never got all their replicas since startup because no node had room. */
@@ -372,7 +374,8 @@ export class Controller {
     try { await this.pool.drainAll(previous) } catch (error) {
       warning = { code: codeOf(error, 'DRAIN_FAILED'), message: 'Previous replicas did not drain cleanly' }
     }
-    if (unsaved) throw unsaved
+    // The final write includes the serving release. Retry that write, never the switch, when storage returns.
+    if (unsaved && !storageFailed(unsaved)) throw unsaved
     return warning
   }
 
@@ -409,17 +412,21 @@ export class Controller {
     let switched = false
     try {
       if (replays > maxReplays) throw new MonoripperError('REPLAY_LIMIT', 'The controller stopped every time it applied this operation')
-      let warning: ControlError | undefined
-      const route = this.routing.get(context)
-      if (release !== undefined && (route?.release !== release || this.pool.ready(context).some(worker => worker.release !== release))) {
-        warning = await this.deploy(operation, () => { switched = true })
-      } else await this.pool.scale(context, operation.replicas, await this.workerSource(context, route?.release))
-      if (this.closing && !switched) return // Keep pending desired state for replay, rather than cancelling an accepted mutation.
+      let warning = this.applied.get(id)
+      if (!this.applied.has(id)) {
+        const route = this.routing.get(context)
+        if (release !== undefined && (route?.release !== release || this.pool.ready(context).some(worker => worker.release !== release))) {
+          warning = await this.deploy(operation, () => { switched = true })
+        } else await this.pool.scale(context, operation.replicas, await this.workerSource(context, route?.release))
+        if (this.closing && !switched) return // Keep pending desired state for replay, rather than cancelling an accepted mutation.
+        this.applied.set(id, warning)
+      }
       await this.finish(id, (op, next) => {
         op.phase = 'succeeded'
         if (warning) op.warning = warning
         if (op.release) { next.serving[context] = op.release; next.lastGood[context] = op.release }
       })
+      this.applied.delete(id)
       if (this.pool.ready(context).length >= operation.replicas) this.recovered(context)
     } catch (error) {
       // After the switch the new release serves, so the only failure left is storing that fact.
@@ -473,10 +480,13 @@ export class Controller {
   /** Starts missing replicas on the release that serves traffic now. It needs no storage, so it also works while storage fails. */
   private async recover(context: string) {
     if (this.closing) return
-    const target = this.store.current.desired[context], route = this.routing.get(context)
-    if (target === undefined || !route) return
+    const desired = this.store.current.desired[context], route = this.routing.get(context)
+    if (desired === undefined || !route) return
+    const pending = this.activeOperation(context)
+    // Do not grow the old serving set to the new release's target, consuming its surge capacity.
+    const target = pending && !this.applied.has(pending.id) ? pending.previousReplicas : desired
     if (this.pool.ready(context).length >= target) { this.recovered(context); return }
-    if (this.store.healthy && this.activeOperation(context)) return // That operation is queued next; it recovers or reschedules.
+    if (this.store.healthy && pending) return // That operation is queued next; it recovers or reschedules.
     const recovery = this.recoveries.get(context) ?? { restarts: 0 }
     this.recoveries.set(context, recovery)
     recovery.restarts++

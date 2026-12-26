@@ -18,6 +18,7 @@ import { ReleaseCache } from './release-cache'
 import { inspectRelease } from './release'
 import { validDigest } from './archive'
 import { registryBase, validToken, type RegistryEndpoint } from './registry-client'
+import { bypassProxyForLoopback } from './loopback'
 import type { AutoscalePolicy, ControlStatus, Operation, SetAutoscaleRequest, SetContextRequest, WorkerStatus } from './control-types'
 
 export interface Runtime {
@@ -84,6 +85,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
     lifecycle: { ...options.lifecycle }, recovery: { ...options.recovery },
     ...(options.control ? { control: { ...options.control, ...(options.control.tls ? { tls: { ...options.control.tls } } : {}) } } : {}), env: { ...options.env },
     ...(options.admin ? { admin: { ...options.admin } } : {}), ...(options.logging ? { logging: { ...options.logging } } : {}) }
+  bypassProxyForLoopback()
   const trusted = options.http?.trustedProxies ? trustedProxyList(options.http.trustedProxies) : undefined
   const root = resolve(options.root ?? process.cwd())
   options.root = root

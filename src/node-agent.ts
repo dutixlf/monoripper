@@ -8,6 +8,7 @@ import { assertKeys } from './config'
 import { ReleaseCache } from './release-cache'
 import { runtimeCompatibility } from './release'
 import { registryBase, validToken } from './registry-client'
+import { bypassProxyForLoopback } from './loopback'
 import { forwardingHeaders, leasedBody, publicError, stripHopByHop } from './http'
 import { startWorker, websocketLimits, type ManagedWorker } from './process-worker'
 import { connectWebSocket, type WebSocketRelay } from './websocket'
@@ -83,6 +84,7 @@ interface Assigned { worker: ManagedWorker; context: string; release: string; se
 export async function startNode(input: NodeConfig): Promise<NodeAgent> {
   validateNodeConfig(input)
   const config = structuredClone(input)
+  bypassProxyForLoopback()
   const token = process.env[config.controller.tokenEnv]
   if (!validToken(token)) fail('The cluster credential must be 32–512 printable ASCII characters')
   const expected = Buffer.from(token)

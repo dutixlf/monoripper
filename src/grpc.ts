@@ -1,5 +1,5 @@
 import http2 from 'node:http2'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import type { ControlMethod } from './control-protocol'
 import { decode, encode } from './protobuf'
 
@@ -11,6 +11,16 @@ export const status = {
 } as const
 const statusNames: Record<number, string> = Object.fromEntries(Object.entries(status).map(([name, code]) => [code, name]))
 const maxMessageBytes = 1024 * 1024
+/** Bounds for a listener that may face a network. Counted here because Bun 1.3 ignores maxConcurrentStreams, session and TLS handshake timeouts. */
+const serverLimits = {
+  connections: 128, streams: 100,
+  /** From accept to the first authorized call, TLS handshake included. */
+  authorizeMs: 10_000,
+  /** To receive a whole request, and again to deliver its response. */
+  transferMs: 10_000,
+  /** An authorized connection without calls. */
+  idleMs: 300_000,
+}
 
 /** Same shape as a grpc-js ServiceError: numeric `code`, `details`, and "<code> <NAME>: <details>" as the message. */
 export class GrpcError extends Error {
@@ -40,7 +50,7 @@ function collect(stream: http2.Http2Stream, overflow: () => void) {
   let size = 0
   stream.on('data', (chunk: Buffer) => {
     size += chunk.length
-    if (size > maxMessageBytes + 5) overflow(); else chunks.push(chunk)
+    if (size > maxMessageBytes + 5) { chunks.length = 0; overflow() } else chunks.push(chunk)
   })
   return () => Buffer.concat(chunks)
 }
@@ -48,12 +58,37 @@ function collect(stream: http2.Http2Stream, overflow: () => void) {
 export type GrpcHandler = (request: Record<string, unknown>, headers: http2.IncomingHttpHeaders) => unknown
 export interface GrpcServer { port: number; close(): void }
 
+interface Peer { socket: Socket; authorized: boolean; streams: number; timer?: ReturnType<typeof setTimeout> }
+/** http2 sessions expose their socket only through a proxy, so the remote port links a session to its accepted connection. */
+const peerKey = (socket: { remoteAddress?: string; remotePort?: number } | undefined) => `${socket?.remoteAddress}|${socket?.remotePort}`
+
 export async function listenGrpc(options: {
   host: string; port: number; tls?: { cert: Buffer; key: Buffer }; methods: [ControlMethod, GrpcHandler][]
+  /** Runs on the request headers, before any body is read; throws a GrpcError to refuse the call. */
+  authorize?: (headers: http2.IncomingHttpHeaders) => void
+  limits?: Partial<typeof serverLimits>
 }): Promise<GrpcServer> {
+  const limits = { ...serverLimits, ...options.limits }
   const routes = new Map(options.methods.map(([method, handle]) => [method.path, { method, handle }]))
   const sessions = new Set<http2.ServerHttp2Session>()
-  const server = options.tls ? http2.createSecureServer({ cert: options.tls.cert, key: options.tls.key }) : http2.createServer()
+  const peers = new Map<string, Peer>()
+  const settings = { maxConcurrentStreams: limits.streams }
+  const server = options.tls ? http2.createSecureServer({ cert: options.tls.cert, key: options.tls.key, settings }) : http2.createServer({ settings })
+  const drop = (key: string, peer: Peer) => { clearTimeout(peer.timer); if (peers.get(key) === peer) peers.delete(key); peer.socket.destroy() }
+  const expire = (key: string, peer: Peer, ms: number) => { clearTimeout(peer.timer); peer.timer = setTimeout(() => drop(key, peer), ms) }
+  server.on('connection', (socket: Socket) => {
+    const key = peerKey(socket)
+    if (peers.size >= limits.connections) {
+      // Connections that never authorized give way, so they cannot lock operators out.
+      const stranger = [...peers].find(([, peer]) => !peer.authorized)
+      if (!stranger) { socket.destroy(); return }
+      drop(...stranger)
+    }
+    const peer: Peer = { socket, authorized: false, streams: 0 }
+    peers.set(key, peer)
+    expire(key, peer, limits.authorizeMs)
+    socket.on('close', () => drop(key, peer))
+  })
   server.on('session', session => {
     sessions.add(session)
     session.on('close', () => sessions.delete(session))
@@ -61,36 +96,55 @@ export async function listenGrpc(options: {
   })
   server.on('stream', (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => {
     stream.on('error', () => {})
-    let finished = false
-    const finish = (code: number, details: string, payload?: Uint8Array) => {
-      if (finished || stream.destroyed) return
+    const key = peerKey(stream.session?.socket)
+    const peer = peers.get(key)
+    if (!peer || peer.streams >= limits.streams) { stream.close(http2.constants.NGHTTP2_REFUSED_STREAM); return }
+    peer.streams++
+    if (peer.authorized) clearTimeout(peer.timer)
+    let finished = false, received = false
+    let transfer: ReturnType<typeof setTimeout> | undefined
+    const respond = (status: number, body?: Uint8Array, trailers?: http2.OutgoingHttpHeaders) => {
+      if (finished || stream.destroyed || stream.closed) return
       finished = true
-      clearTimeout(timer)
-      stream.respond({ ':status': 200, 'content-type': 'application/grpc+proto' }, { waitForTrailers: true })
-      stream.once('wantTrailers', () => stream.sendTrailers(code === status.OK ? { 'grpc-status': '0' } : { 'grpc-status': String(code), 'grpc-message': encodeText(details) }))
-      stream.end(payload && frame(payload))
+      clearTimeout(timer); clearTimeout(transfer)
+      transfer = setTimeout(() => stream.close(http2.constants.NGHTTP2_CANCEL), limits.transferMs)
+      stream.once('wantTrailers', () => {
+        stream.sendTrailers(trailers ?? {})
+        if (!received) stream.close(http2.constants.NGHTTP2_NO_ERROR) // The rest of the request is not needed (RFC 9113 §8.1).
+      })
+      stream.respond({ ':status': status, ...(trailers ? { 'content-type': 'application/grpc+proto' } : {}) }, { waitForTrailers: true })
+      stream.end(body)
     }
-    stream.on('close', () => { finished = true; clearTimeout(timer) })
+    const finish = (code: number, details: string, payload?: Uint8Array) => respond(200, payload && frame(payload),
+      code === status.OK ? { 'grpc-status': '0' } : { 'grpc-status': String(code), 'grpc-message': encodeText(details) })
+    const refuse = (error: unknown) => finish(error instanceof GrpcError ? error.code : status.INTERNAL, error instanceof GrpcError ? error.details : 'Internal error')
     const timeout = String(headers['grpc-timeout'] ?? '').match(/^([0-9]{1,8})([HMSmun])$/)
     const timer = timeout ? setTimeout(() => finish(status.DEADLINE_EXCEEDED, 'Deadline exceeded'), Math.min(Number(timeout[1]) * units[timeout[2]!]!, 0x7fffffff)) : undefined
-    if (!String(headers['content-type'] ?? '').startsWith('application/grpc')) {
-      finished = true; clearTimeout(timer)
-      stream.respond({ ':status': 415 }, { endStream: true })
-      return
-    }
+    stream.on('close', () => {
+      finished = true
+      clearTimeout(timer); clearTimeout(transfer)
+      peer.streams--
+      if (peer.authorized && !peer.streams && peers.get(key) === peer) expire(key, peer, limits.idleMs)
+    })
+    if (!String(headers['content-type'] ?? '').startsWith('application/grpc')) { respond(415); return }
     const route = headers[':method'] === 'POST' ? routes.get(String(headers[':path'])) : undefined
     if (!route) { finish(status.UNIMPLEMENTED, `Method not found: ${headers[':path']}`); return }
+    try { options.authorize?.(headers) } catch (error) { refuse(error); return }
+    peer.authorized = true
+    clearTimeout(peer.timer)
+    transfer = setTimeout(() => finish(status.DEADLINE_EXCEEDED, 'The request was not received in time'), limits.transferMs)
     const body = collect(stream, () => finish(status.RESOURCE_EXHAUSTED, 'Request message is larger than 1 MiB'))
     stream.on('end', () => {
+      received = true
       if (finished) return
+      clearTimeout(transfer)
       Promise.resolve().then(() => {
         let request: Record<string, unknown>
         try { request = decode(route.method.request, unframe(body())) } catch (error) {
           throw error instanceof GrpcError ? error : new GrpcError(status.INTERNAL, 'Error deserializing request')
         }
         return route.handle(request, headers)
-      }).then(value => finish(status.OK, '', encode(route.method.response, value as Record<string, unknown>)),
-        error => finish(error instanceof GrpcError ? error.code : status.INTERNAL, error instanceof GrpcError ? error.details : 'Internal error'))
+      }).then(value => encode(route.method.response, value as Record<string, unknown>)).then(payload => finish(status.OK, '', payload), refuse)
     })
   })
   try {
@@ -101,7 +155,13 @@ export async function listenGrpc(options: {
   } catch (error) { server.close(); throw error }
   return {
     port: (server.address() as AddressInfo).port,
-    close() { for (const session of sessions) session.destroy(); server.close() },
+    close() {
+      const connected = new Set([...sessions].map(session => peerKey(session.socket)))
+      for (const session of sessions) session.destroy()
+      // Peers still in the TLS handshake have no session.
+      for (const [key, peer] of [...peers]) if (connected.has(key)) clearTimeout(peer.timer); else drop(key, peer)
+      server.close()
+    },
   }
 }
 
@@ -114,67 +174,105 @@ export interface GrpcClient {
   close(): void
 }
 
+interface Link { session: http2.ClientHttp2Session; calls: number; retired: boolean }
+
 /** `host` is a hostname, an IPv4 address or a bracketed IPv6 address. Without `tls` the connection is plaintext HTTP/2. */
 export function connectGrpc(options: { host: string; port: number; tls?: { ca?: string; serverName?: string } }): GrpcClient {
   const url = `${options.tls ? 'https' : 'http'}://${options.host}:${options.port}`
   const authority = options.tls?.serverName ?? `${options.host}:${options.port}`
-  let session: http2.ClientHttp2Session | undefined
+  let link: Link | undefined
   let closed = false
-  function connect() {
-    if (session && !session.closed && !session.destroyed) return session
-    const created = http2.connect(url, options.tls
+  /** Sends new calls to a fresh connection; the old one closes with its last call. */
+  const retire = (old: Link) => {
+    if (link === old) link = undefined
+    if (old.retired) return
+    old.retired = true
+    if (!old.calls) old.session.destroy()
+  }
+  function connect(): Link {
+    if (link && !link.session.closed && !link.session.destroyed) return link
+    const session = http2.connect(url, options.tls
       ? { ...(options.tls.ca ? { ca: options.tls.ca } : {}), ...(options.tls.serverName ? { servername: options.tls.serverName } : {}) } : {})
-    created.on('error', () => {})
-    created.on('close', () => { if (session === created) session = undefined })
-    return session = created
+    const created: Link = { session, calls: 0, retired: false }
+    session.on('error', () => {})
+    session.on('goaway', () => retire(created))
+    session.on('close', () => retire(created))
+    return link = created
   }
   return {
     call(method, request, headers, timeoutMs) {
       if (closed) return Promise.reject(new GrpcError(status.UNAVAILABLE, 'Control client is closed'))
       return new Promise((resolve, reject) => {
-        let stream: http2.ClientHttp2Stream
-        try {
-          stream = connect().request({
-            ':method': 'POST', ':path': method.path, ':authority': authority, 'content-type': 'application/grpc+proto', te: 'trailers',
-            'grpc-timeout': timeoutMs <= 99_999_999 ? `${timeoutMs}m` : `${Math.ceil(timeoutMs / 1000)}S`, ...headers,
-          })
-        } catch (error) {
-          reject(new GrpcError(status.UNAVAILABLE, error instanceof Error ? error.message : 'Cannot start the call'))
-          return
-        }
+        const body = frame(encode(method.request, request as Record<string, unknown>))
+        const deadline = performance.now() + timeoutMs
         let settled = false
-        const fail = (code: number, details: string) => {
-          if (settled) return
-          settled = true; clearTimeout(timer)
-          stream.close(http2.constants.NGHTTP2_CANCEL)
-          reject(new GrpcError(code, details))
-        }
+        let cancel = () => {}
+        const settle = (action: () => void) => { if (!settled) { settled = true; clearTimeout(timer); cancel(); action() } }
+        const fail = (code: number, details: string) => settle(() => reject(new GrpcError(code, details)))
         const timer = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'Deadline exceeded'), timeoutMs)
-        let httpStatus: number | undefined, grpcStatus: number | undefined, grpcMessage = ''
-        const take = (received: http2.IncomingHttpHeaders) => {
-          if (received['grpc-status'] === undefined) return
-          const code = Number(received['grpc-status'])
-          grpcStatus = Number.isInteger(code) && code >= 0 && code <= 16 ? code : status.UNKNOWN
-          grpcMessage = decodeText(String(received['grpc-message'] ?? ''))
+        const attempt = (retry: boolean) => {
+          let used: Link, stream: http2.ClientHttp2Stream
+          const remaining = Math.max(1, Math.ceil(deadline - performance.now()))
+          try {
+            used = connect()
+            stream = used.session.request({
+              ':method': 'POST', ':path': method.path, ':authority': authority, 'content-type': 'application/grpc+proto', te: 'trailers',
+              'grpc-timeout': remaining <= 99_999_999 ? `${remaining}m` : `${Math.ceil(remaining / 1000)}S`, ...headers,
+            })
+          } catch (error) {
+            if (link) retire(link)
+            if (retry) attempt(false)
+            else fail(status.UNAVAILABLE, error instanceof Error ? error.message : 'Cannot start the call')
+            return
+          }
+          used.calls++
+          let released = false
+          const release = () => {
+            if (released) return
+            released = true
+            if (!--used.calls && (used.retired || closed)) used.session.destroy()
+          }
+          let httpStatus: number | undefined, grpcStatus: number | undefined, grpcMessage = ''
+          cancel = () => {
+            // Silence until the deadline can mean a dead connection, which TCP would report only minutes later.
+            if (httpStatus === undefined) retire(used)
+            stream.close(http2.constants.NGHTTP2_CANCEL)
+            release()
+          }
+          const lost = (details: string) => {
+            if (settled || released) return
+            // A refused stream was never processed (RFC 9113 §8.7), so sending the call once more cannot run it twice. Bun 1.4 also
+            // reports calls overtaken by a GOAWAY this way; Bun 1.3 does not say whether those were processed, so they fail.
+            if (!retry || httpStatus !== undefined || stream.rstCode !== http2.constants.NGHTTP2_REFUSED_STREAM) { fail(status.UNAVAILABLE, details); return }
+            retire(used)
+            release()
+            attempt(false)
+          }
+          const take = (received: http2.IncomingHttpHeaders) => {
+            if (received['grpc-status'] === undefined) return
+            const code = Number(received['grpc-status'])
+            grpcStatus = Number.isInteger(code) && code >= 0 && code <= 16 ? code : status.UNKNOWN
+            grpcMessage = decodeText(String(received['grpc-message'] ?? ''))
+          }
+          stream.on('response', received => { httpStatus = Number(received[':status']); take(received) })
+          stream.on('trailers', take)
+          const response = collect(stream, () => fail(status.RESOURCE_EXHAUSTED, 'Response message is larger than 1 MiB'))
+          stream.on('error', error => lost(error.message))
+          stream.on('close', () => {
+            if (settled || released) return
+            if (httpStatus === undefined) return lost('Connection to the control server failed')
+            if (httpStatus !== 200) return fail(httpStatusCode(httpStatus), `Received HTTP status code ${httpStatus}`)
+            if (grpcStatus === undefined) return fail(status.INTERNAL, 'Server ended the call without a status')
+            if (grpcStatus !== status.OK) return fail(grpcStatus, grpcMessage)
+            let value: Record<string, unknown>
+            try { value = decode(method.response, unframe(response())) } catch { return fail(status.INTERNAL, 'Failed to parse server response') }
+            settle(() => resolve(value))
+          })
+          stream.end(body)
         }
-        stream.on('response', received => { httpStatus = Number(received[':status']); take(received) })
-        stream.on('trailers', take)
-        const body = collect(stream, () => fail(status.RESOURCE_EXHAUSTED, 'Response message is larger than 1 MiB'))
-        stream.on('error', error => fail(status.UNAVAILABLE, error.message))
-        stream.on('close', () => {
-          if (settled) return
-          if (httpStatus === undefined) return fail(status.UNAVAILABLE, 'Connection to the control server failed')
-          if (httpStatus !== 200) return fail(httpStatusCode(httpStatus), `Received HTTP status code ${httpStatus}`)
-          if (grpcStatus === undefined) return fail(status.INTERNAL, 'Server ended the call without a status')
-          if (grpcStatus !== status.OK) return fail(grpcStatus, grpcMessage)
-          let value: Record<string, unknown>
-          try { value = decode(method.response, unframe(body())) } catch { return fail(status.INTERNAL, 'Failed to parse server response') }
-          settled = true; clearTimeout(timer)
-          resolve(value)
-        })
-        stream.end(frame(encode(method.request, request as Record<string, unknown>)))
+        attempt(true)
       })
     },
-    close() { closed = true; session?.close() },
+    close() { closed = true; if (link && !link.calls) link.session.destroy() },
   }
 }

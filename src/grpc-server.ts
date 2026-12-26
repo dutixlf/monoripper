@@ -17,10 +17,7 @@ const codes: Record<string, number> = {
 export async function startControlServer(controller: Controller, config: NonNullable<RuntimeConfig['control']>, token: string) {
   const expected = Buffer.from(`Bearer ${token}`)
   function handler<T extends { project: string; environment: string }>(run: (input: T) => unknown): GrpcHandler {
-    return async (request, headers) => {
-      const supplied = headers.authorization
-      const received = Buffer.from(typeof supplied === 'string' ? supplied : '')
-      if (received.length !== expected.length || !timingSafeEqual(received, expected)) throw new GrpcError(status.UNAUTHENTICATED, 'Invalid control credential')
+    return async request => {
       const input = request as T
       const scope = controller.store.current
       if (input.project !== scope.project || input.environment !== scope.environment) throw new GrpcError(status.PERMISSION_DENIED, 'Wrong project or environment')
@@ -35,6 +32,10 @@ export async function startControlServer(controller: Controller, config: NonNull
   const server = await listenGrpc({
     host, port: config.port ?? 50051,
     ...(config.tls ? { tls: { cert: readFileSync(config.tls.certFile), key: readFileSync(config.tls.keyFile) } } : {}),
+    authorize(headers) {
+      const received = Buffer.from(headers.authorization ?? '')
+      if (received.length !== expected.length || !timingSafeEqual(received, expected)) throw new GrpcError(status.UNAUTHENTICATED, 'Invalid control credential')
+    },
     methods: [
       [controlService.SetContext, handler<SetContextRequest>(input => controller.set({ project: input.project, environment: input.environment,
         requestId: input.requestId, context: input.context, expectedRevision: input.expectedRevision,

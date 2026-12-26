@@ -133,6 +133,8 @@ Repeating the same ID/payload returns the same operation. Changed payloads with 
 `operation --id <id> --wait` resumes waiting. Client timeouts do not cancel accepted operations.
 Failed operations produce a nonzero CLI exit. GetStatus/GetOperation and SetContext are defined in `src/control.proto`, also delivered in dist.
 The control API is standard unary gRPC (protobuf over HTTP/2) on Bun's `node:http2`, so any gRPC client can use that file. Messages are limited to 1 MiB; compression is not supported.
+The listener reads the credential before the request body, allows 128 connections with 100 concurrent calls each, and closes connections without an authorized call after 10 seconds.
+Idle connections close after 5 minutes; standard gRPC clients reconnect on the next call. A request must arrive, and its response must be read, within 10 seconds each.
 
 SDK: `await connectControl({address, token, project, environment})`, then getStatus/setContext/getOperation/waitOperation, and always close.
 Programmatic Runtime exposes the same methods without network transport. `status()` still returns workers.

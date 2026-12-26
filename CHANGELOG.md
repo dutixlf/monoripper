@@ -18,6 +18,11 @@
 ### Control API
 
 - Control protobuf strings must be valid UTF-8 and keep a leading byte order mark; field number 0 is rejected. Invalid messages fail with `INTERNAL`.
+- The control listener checks the credential on the request headers, before it reads a body. It allows 128 connections and 100 concurrent calls per
+  connection, closes connections without an authorized call after 10 seconds and idle authorized ones after 5 minutes, and gives a request and its
+  response 10 seconds each. At the connection limit, unauthorized connections are closed first.
+- The control client opens a new connection after a call got no answer before its deadline, so a dead connection no longer fails every later call.
+  It repeats a call once when the server refused it unprocessed, and `close()` lets calls in flight finish on every supported Bun version.
 
 ## 0.2.0-prototype
 

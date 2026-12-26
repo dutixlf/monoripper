@@ -45,6 +45,7 @@
 - Archives with content after the end marker are rejected.
 - Published type declarations work with `moduleResolution: NodeNext`.
 - `monoripper --version` and `monoripper <command> --help`.
+
 ### Gateway
 
 - **Breaking:** `lifecycle.requestTimeoutMs` bounds the time to response headers, not the response body. The body is bounded by the new `lifecycle.streamIdleTimeoutMs`

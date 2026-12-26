@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, createServer } from 'node:net'
 import { publishRelease, startRegistry, type Registry } from '../../src/index'
 import { createArchive, readArchive, sha256Digest } from '../../src/archive'
-import { downloadRelease } from '../../src/registry-client'
+import { deleteRelease, downloadRelease, listReleases } from '../../src/registry-client'
 import { ReleaseCache } from '../../src/release-cache'
-import { buildRelease, fixtures, token, versionedApp } from '../helpers/releases'
+import { buildRelease, fixtures, relabel, token, versionedApp } from '../helpers/releases'
 
 const env = { read: 'TEST_REGISTRY_READ', write: 'TEST_REGISTRY_WRITE', otherRead: 'TEST_REGISTRY_OTHER_READ', otherWrite: 'TEST_REGISTRY_OTHER_WRITE' }
 const credentials = { read: token(), write: token(), otherRead: token(), otherWrite: token() }
@@ -137,3 +137,55 @@ test('a full disk returns 507, keeps nothing, and the registry keeps serving', a
     expect((await fetch(new URL('/healthz', line.url))).status).toBe(200)
   } finally { child.kill('SIGTERM'); await child.exited }
 }, 30_000)
+
+test('lists and deletes releases explicitly, with the write credential only', async () => {
+  const write = { url: registry.url.href, token: credentials.write }, read = { ...write, token: credentials.read }
+  const extra = relabel(archive, 'extra'), extraDigest = sha256Digest(extra)
+  await publishRelease(write, extra)
+  const listed = await listReleases(read, 'shop')
+  expect(listed.releases).toContainEqual({ digest: extraDigest, label: 'extra', bytes: extra.length, publishedAt: expect.any(String) })
+  await expect(listReleases({ ...read, token: credentials.otherRead }, 'shop')).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+  await expect(deleteRelease(read, 'shop', extraDigest)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+  await expect(deleteRelease({ ...write, token: credentials.otherWrite }, 'shop', extraDigest)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' })
+  expect(await deleteRelease(write, 'shop', extraDigest)).toEqual({ project: 'shop', digest: extraDigest, deleted: true })
+  expect(await deleteRelease(write, 'shop', extraDigest)).toEqual({ project: 'shop', digest: extraDigest, deleted: false })
+  await expect(downloadRelease(read, 'shop', extraDigest, 1 << 20)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  expect((await listReleases(read, 'shop')).releases.map(release => release.digest)).not.toContain(extraDigest)
+  expect(await listReleases({ ...read, token: credentials.otherRead }, 'other')).toEqual({ project: 'other', releases: [] })
+  expect(await readdir(join(directory, 'data/.monoripper-uploads'))).toEqual([])
+  expect((await publishRelease(write, extra)).created).toBe(true) // Deletion is not a tombstone.
+  await deleteRelease(write, 'shop', extraDigest)
+})
+
+test('publishing again repairs a damaged stored release', async () => {
+  const endpoint = { url: registry.url.href, token: credentials.write }
+  const damaged = relabel(archive, 'damaged'), value = sha256Digest(damaged), stored = join(directory, 'data/projects/shop', value.slice(7))
+  await publishRelease(endpoint, damaged)
+  for (const apply of [() => truncate(join(stored, 'release.tar.gz'), 100), () => rm(join(stored, 'manifest.json'))]) {
+    await apply()
+    expect((await publishRelease(endpoint, damaged)).created).toBe(true)
+    expect(sha256Digest(await downloadRelease(endpoint, 'shop', value, 1 << 20))).toBe(value)
+  }
+  await deleteRelease(endpoint, 'shop', value)
+})
+
+test('a registry that stops answering ends the download; an unreachable one is a clear error', async () => {
+  const hung = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, fetch: request => new URL(request.url).pathname.includes('silent')
+    ? new Promise<Response>(() => {}) : new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(10)) } })) })
+  try {
+    for (const project of ['shop', 'silent']) {
+      await expect(downloadRelease({ url: hung.url.href, token: credentials.read }, project, digest, 1 << 20, { stallTimeoutMs: 100 })).rejects.toMatchObject({ code: 'REGISTRY_TIMEOUT' })
+    }
+  } finally { await hung.stop(true) }
+  await expect(publishRelease({ url: 'http://127.0.0.1:9/', token: credentials.write }, archive)).rejects.toMatchObject({ code: 'REGISTRY_UNAVAILABLE' })
+})
+
+test('a slow download that keeps making progress is not a stall', async () => {
+  const slow = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(new ReadableStream({ async start(controller) {
+    const size = Math.ceil(archive.length / 8)
+    for (let offset = 0; offset < archive.length; offset += size) { controller.enqueue(archive.slice(offset, offset + size)); await Bun.sleep(80) }
+    controller.close()
+  } })) })
+  try { expect((await downloadRelease({ url: slow.url.href, token: credentials.read }, 'shop', digest, 1 << 20, { stallTimeoutMs: 400 })).length).toBe(archive.length) }
+  finally { await slow.stop(true) }
+})

@@ -1,5 +1,5 @@
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -59,6 +59,11 @@ export async function loadRegistryConfig(filename: string): Promise<RegistryConf
     ...(config.http?.tls ? { http: { ...config.http, tls: { certFile: resolve(base, config.http.tls.certFile), keyFile: resolve(base, config.http.tls.keyFile) } } } : {}) }
 }
 
+async function syncDirectory(path: string) {
+  const handle = await open(path, 'r')
+  try { await handle.sync() } finally { await handle.close() }
+}
+
 const storageErrors = new Set(['ENOSPC', 'EFBIG', 'EDQUOT'])
 class UploadError extends Error { constructor(readonly status: number, readonly code: string) { super(code) } }
 
@@ -91,11 +96,46 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
   }
   const releaseDirectory = (project: string, digest: string) => join(root, 'projects', project, digest.slice('sha256:'.length))
 
+  /** A crash or a failing disk can damage a committed release; publishing the same digest again must then repair it. */
+  async function intact(project: string, digest: string): Promise<boolean> {
+    const directory = releaseDirectory(project, digest)
+    try {
+      JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+      const hasher = new Bun.CryptoHasher('sha256')
+      for await (const chunk of Bun.file(join(directory, 'release.tar.gz')).stream()) hasher.update(chunk)
+      return 'sha256:' + hasher.digest('hex') === digest
+    } catch { return false }
+  }
+  /** Withdraws a release with one rename. A crash before the content is gone leaves it in `uploads`, which startup clears. */
+  async function withdraw(project: string, digest: string): Promise<boolean> {
+    const trash = join(uploads, crypto.randomUUID())
+    try { await rename(releaseDirectory(project, digest), trash) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    }
+    await syncDirectory(join(root, 'projects', project))
+    await rm(trash, { recursive: true, force: true })
+    return true
+  }
+  async function list(project: string): Promise<Response> {
+    const names = await readdir(join(root, 'projects', project)).catch(error => { if (error.code === 'ENOENT') return []; throw error })
+    const releases = []
+    for (const digest of names.map(name => `sha256:${name}`).filter(validDigest)) {
+      const directory = releaseDirectory(project, digest)
+      try {
+        const { label } = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+        const file = await stat(join(directory, 'release.tar.gz'))
+        releases.push({ digest, label: label ?? null, bytes: file.size, publishedAt: file.mtime.toISOString() })
+      } catch { if (existsSync(directory)) releases.push({ digest, label: null, bytes: 0, publishedAt: new Date(0).toISOString(), damaged: true }) }
+    }
+    return Response.json({ project, releases: releases.sort((a, b) => a.publishedAt < b.publishedAt ? 1 : a.publishedAt > b.publishedAt ? -1 : 0) })
+  }
+
   async function upload(request: Request, project: string, digest: string): Promise<Response> {
     const declared = Number(request.headers.get('content-length') ?? NaN)
     if (declared > limits.maxArchiveBytes) return publicError(413, 'RELEASE_TOO_LARGE')
     const final = releaseDirectory(project, digest)
-    if (await stat(join(final, 'release.tar.gz')).then(() => true, () => false)) {
+    if (await intact(project, digest)) {
       await request.body?.cancel().catch(() => {})
       return Response.json({ project, digest, created: false })
     }
@@ -126,14 +166,16 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
       catch { throw new UploadError(422, 'INVALID_RELEASE') }
       if (manifest.project !== project) throw new UploadError(422, 'PROJECT_MISMATCH')
       await writeFile(join(stage, 'manifest.json'), JSON.stringify(manifest), { mode: 0o600, flush: true })
+      await syncDirectory(stage)
       await mkdir(dirname(final), { recursive: true, mode: 0o700 })
       try { await rename(stage, final) } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
-        if (code === 'EEXIST' || code === 'ENOTEMPTY') return Response.json({ project, digest, created: false }) // Concurrent identical upload.
-        throw error
+        if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error
+        if (await intact(project, digest)) return Response.json({ project, digest, created: false }) // Concurrent identical upload.
+        await withdraw(project, digest)
+        await rename(stage, final)
       }
-      const parent = await open(dirname(final), 'r')
-      try { await parent.sync() } finally { await parent.close() }
+      await syncDirectory(dirname(final))
       return Response.json({ project, digest, created: true, label: manifest.label ?? null, bytes: size }, { status: 201 })
     } catch (error) {
       await request.body?.cancel().catch(() => {})
@@ -150,13 +192,20 @@ export async function startRegistry(input: RegistryConfig): Promise<Registry> {
     async fetch(request) {
       const url = new URL(request.url)
       if (url.pathname === '/healthz') return Response.json({ status: 'ok' })
+      const listing = url.pathname.match(/^\/v1\/projects\/([^/]+)\/releases$/)
+      if (listing && !url.search) {
+        if (!nameRule.test(listing[1]!)) return publicError(400, 'INVALID_ADDRESS')
+        if (request.method !== 'GET') return publicError(405, 'METHOD_NOT_ALLOWED')
+        return authorized(request, listing[1]!, 'read') ? list(listing[1]!) : publicError(401, 'UNAUTHENTICATED')
+      }
       const match = url.pathname.match(/^\/v1\/projects\/([^/]+)\/releases\/([^/]+?)(\/blob)?$/)
       if (!match || url.search) return publicError(404, 'NOT_FOUND')
       const [, project, digest, blob] = match as unknown as [string, string, string, string | undefined]
       if (!nameRule.test(project) || !validDigest(digest)) return publicError(400, 'INVALID_ADDRESS')
-      const write = request.method === 'PUT'
+      const write = request.method === 'PUT' || request.method === 'DELETE'
       if (!write && request.method !== 'GET' && request.method !== 'HEAD') return publicError(405, 'METHOD_NOT_ALLOWED')
       if (!authorized(request, project, write ? 'write' : 'read')) return publicError(401, 'UNAUTHENTICATED')
+      if (request.method === 'DELETE') return blob ? publicError(405, 'METHOD_NOT_ALLOWED') : Response.json({ project, digest, deleted: await withdraw(project, digest) })
       if (write) return blob ? upload(request, project, digest) : publicError(405, 'METHOD_NOT_ALLOWED')
       const directory = releaseDirectory(project, digest)
       if (blob) {

@@ -120,6 +120,7 @@ test('a storage failure after the switch still drains the old replicas, and the 
   const { id } = await h.set('api', { release: v3 })
   await until(() => h.context('api')?.error?.code === 'STATE_WRITE_FAILED')
   expect(h.alive().map(worker => worker.release)).toEqual([v3, v3])
+  expect(h.inUse()).toEqual(new Set([v1, v3])) // The route runs v3 although the state still serves v1.
   expect(h.controller.status()).toMatchObject({ healthy: false, error: { code: 'STATE_WRITE_FAILED' } })
   await expect(h.set('api', { replicas: 1 })).rejects.toMatchObject({ code: 'STATE_UNAVAILABLE' })
   // Recovery needs no storage and uses the release that serves now, not the last stored one.
@@ -267,4 +268,24 @@ test('an operation the controller never survives is rolled back after three repl
     expect(h.controller.owner('GET', '/moved/x')).toBeUndefined()
     await h.controller.close()
   }
+})
+
+test('cleanup keeps releases of routes, active operations and draining workers', async () => {
+  const h = await harness({ releases, initial: { api: 1 }, settings: { lifecycle: { shutdownTimeoutMs: 5000 } } })
+  await h.controller.initialize()
+  expect(h.inUse()).toEqual(new Set([v1]))
+  const starting = gate()
+  h.hooks.start = () => starting.wait
+  const old = h.ready('api')[0]!
+  old.inFlight = 1 // Keeps v1 draining after the switch.
+  const { id } = await h.set('api', { release: v3 })
+  await until(() => h.controller.operation(id).step === 'starting')
+  expect(h.inUse()).toEqual(new Set([v1, v3]))
+  starting.open()
+  await until(() => h.controller.operation(id).step === 'draining')
+  expect(h.inUse()).toEqual(new Set([v1, v3]))
+  old.inFlight = 0
+  await h.done(id)
+  expect(h.inUse()).toEqual(new Set([v3]))
+  await h.controller.close()
 })

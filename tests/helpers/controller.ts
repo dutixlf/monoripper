@@ -42,7 +42,9 @@ export async function harness(options: {
       return internals.register(worker)
     } finally { internals.localStarting-- }
   }
-  const cache = { ensure: async (_project: string, release: string) => {
+  /** What the controller declares as in use; read it at any point, as a running collection does. */
+  let inUse: () => Iterable<string> = () => []
+  const cache = { cancel() {}, collect: async (_project: string, used: typeof inUse) => { inUse = used; return [] }, ensure: async (_project: string, release: string) => {
     const contexts = Object.fromEntries(Object.entries(options.releases[release] ?? {}).map(([name, owns]) => [name, { owns, entry: name }]))
     return { app: { project: 'unit', contexts }, manifest: { contexts, compatibility: {} } }
   } }
@@ -62,7 +64,7 @@ export async function harness(options: {
     return controller.operation(id)
   }
   const context = (name: string) => controller.status().contexts.find(item => item.name === name)
-  return { controller, store, pool, hooks, started, set, done, context, ready: (name: string) => pool.ready(name) as FakeWorker[], alive: () => started.filter(worker => !worker.exited) }
+  return { inUse: () => new Set(inUse()), controller, store, pool, hooks, started, set, done, context, ready: (name: string) => pool.ready(name) as FakeWorker[], alive: () => started.filter(worker => !worker.exited) }
 }
 /** Makes every state write fail until the returned function is called. */
 export function breakStorage(store: StateStore) {

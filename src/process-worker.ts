@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { MonoripperError, type AppDefinition, type RuntimeOptions } from './definitions'
 import type { WorkerSpec } from './worker'
-import { logEvent, pipeLines, workerLine } from './log'
+import { logEvent, pipeLines, workerLine, writeLine } from './log'
 
 /** What a worker runs: the resolved app (source checkout or extracted release) and its working directory. */
 export interface WorkerSource {
@@ -55,8 +55,12 @@ export async function startWorker(context: string, source: WorkerSource, options
     ipc(message) {
       if (!message || typeof message !== 'object') return
       if (message.type === 'diagnostic' && typeof message.code === 'string' && typeof message.message === 'string') {
-        try { options.onDiagnostic?.({ context, code: message.code, message: message.message }) }
-        catch { console.error('[monoripper] Diagnostic sink failed') }
+        // The callback may be async; its rejection must not take the gateway down.
+        const { code, message: text } = message
+        void (async () => options.onDiagnostic?.({ context, code, message: text }))().catch(() => {
+          if (format === 'json') logEvent(format, 'error', { event: 'diagnostic_sink_failed', context, worker: child.pid })
+          else console.error('[monoripper] Diagnostic sink failed')
+        })
         if (!options.onDiagnostic) {
           if (format === 'json') logEvent(format, 'error', { event: 'diagnostic', context, worker: child.pid, code: message.code })
           else console.error(`[monoripper] ${context}: ${message.code}`)
@@ -71,9 +75,9 @@ export async function startWorker(context: string, source: WorkerSource, options
     },
   })
   if (format === 'json') {
-    for (const [stream, target] of [['stdout', process.stdout], ['stderr', process.stderr]] as const) {
+    for (const stream of ['stdout', 'stderr'] as const) {
       const piped = child[stream]
-      if (piped instanceof ReadableStream) void pipeLines(piped, (line, truncated) => { target.write(workerLine(line, context, child.pid, stream, truncated) + '\n') })
+      if (piped instanceof ReadableStream) void pipeLines(piped, (line, truncated) => { writeLine(stream, workerLine(line, context, child.pid, stream, truncated)) })
     }
   }
   const worker: ManagedWorker = { context, pid: child.pid, port: 0, token, ...(source.release ? { release: source.release } : {}),

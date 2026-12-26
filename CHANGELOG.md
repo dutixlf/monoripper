@@ -25,6 +25,9 @@
   response 10 seconds each. At the connection limit, unauthorized connections are closed first.
 - The control client opens a new connection after a call got no answer before its deadline, so a dead connection no longer fails every later call.
   It repeats a call once when the server refused it unprocessed, and `close()` lets calls in flight finish on every supported Bun version.
+
+### Releases, registry and CLI
+
 - **Breaking:** the CLI exits with 2 for an invalid command, options or configuration and with 3 when `--wait` ends before the operation does; both were 1.
   Options are validated before any connection. A wait that ends early still prints the operation and the command that resumes it.
 - **Breaking:** `monoripper check` prints `{"status","diagnostics"}` on stdout; its text output is on stderr.

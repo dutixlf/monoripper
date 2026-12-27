@@ -21,7 +21,7 @@ export default defineConfig({
 | `/-/healthz` | the runtime is up and not stopping | liveness |
 | `/-/readyz` | state storage works and each context that should run has a ready replica | readiness |
 
-`readyz` answers 503 with the names of the contexts it waits for. On shutdown it turns 503 before draining starts.
+`readyz` answers 503 with the names of the contexts it waits for, and with `"storage":"unavailable"` while [state cannot be written](control.md#when-the-state-disk-fails). On shutdown both turn 503 before draining starts.
 
 ## Metrics
 
@@ -38,12 +38,24 @@ export default defineConfig({
 | `monoripper_http_requests_total` | `context`, `method`, `status` |
 | `monoripper_http_request_duration_seconds` (histogram, until response headers) | `context` |
 | `monoripper_gateway_errors_total` | `context`, `code` |
+| `monoripper_http_bodies_cut_total` | `context`, `reason` |
 | `monoripper_websocket_connections` | `context` |
 | `monoripper_websocket_opened_total` | `context` |
 | `monoripper_websocket_closed_total` | `context`, `reason` |
 | `monoripper_worker_scrape_errors_total` | `context` |
 
-`reason` is `client`, `upstream`, `going_away`, `upstream_lost`, `protocol_error`, `message_too_big`, `backpressure` or `internal_error`. An accepted WebSocket counts as status 101 in `monoripper_http_requests_total`. Labels never contain paths, query strings, client addresses or identities.
+`monoripper_context_restarts` is the current count of the [restart budget](control.md#recovery) and returns to 0. An accepted WebSocket counts as status 101 in `monoripper_http_requests_total`, and a client that left before the response as 499. Requests without an owner have an empty `context`.
+
+For closed WebSockets, `reason` is `client`, `upstream`, `going_away`, `upstream_lost`, `protocol_error`, `message_too_big`, `backpressure` or `internal_error`. For [response bodies that ended early](websocket.md#streaming-and-sse) it is:
+
+| `reason` | The body ended because |
+| --- | --- |
+| `client` | the client left |
+| `upstream_lost` | the replica died or closed the connection |
+| `idle` | nothing moved for `lifecycle.streamIdleTimeoutMs` |
+| `going_away` | the replica was draining |
+
+ Labels never contain paths, query strings, client addresses or identities.
 
 ### Application metrics
 
@@ -62,15 +74,28 @@ Each replica reports its own numbers. Sum counters across `worker`. For a gauge 
 
 ## Logs
 
-With `logging.format: 'json'`, every line a replica prints becomes one JSON object. Lines that are JSON objects already get `context` and `worker` added. Others become `{time, level, msg, context, worker}`. Lines are cut at 16 KiB. The runtime's own events have `component: "monoripper"`.
+With `logging.format: 'json'`, every line a replica prints becomes one JSON object. Lines that are JSON objects already get `context` and `worker` added. Others become `{time, level, msg, context, worker}`. Lines are cut at 16 KiB. If the reader of the output stalls, lines beyond a backlog of 8 MiB are dropped and counted in a `log_lines_dropped` event.
 
-With the default `text`, replica output passes through unchanged.
+The runtime's own events have `component: "monoripper"`:
+
+| `event` | Meaning |
+| --- | --- |
+| `worker_ready`, `worker_exited` | A replica started or ended, the latter with `exitCode` |
+| `recovery_scheduled` | A replica is missing. Has `code`, `restarts`, `exhausted` and `delayMs` |
+| `lifecycle_failed` | A lifecycle change failed unexpectedly |
+| `diagnostic` | An error in a context, by [code](errors.md#diagnostics). The message is left out |
+| `diagnostic_sink_failed` | Your `onDiagnostic` threw |
+| `releases_removed`, `release_cleanup_failed` | [Cleanup](releases.md#clean-up) of the release cache |
+| `log_lines_dropped` | Lines lost because nobody read the output |
+| `controller_connected`, `controller_unavailable`, `worker_stop_failed` | From node agents, with `node` |
+
+With the default `text`, replica output passes through unchanged. The runtime then prints only a few lines of its own to stderr, starting with `[monoripper]`. Crashes and restarts are not among them; for those use `json` or the metrics.
 
 There is no access log, and error messages from your code are not logged by the runtime. To receive them, use [`onDiagnostic`](sdk.md#serve).
 
 ## Client addresses behind a proxy
 
-By default the gateway removes `Forwarded`, `X-Real-IP` and `X-Forwarded-*`, because any client can send them. If the direct peer is in `http.trustedProxies`, the headers are kept, and the client is the first untrusted address in `X-Forwarded-For` counted from the right. `X-Real-IP` is the fallback.
+By default the gateway removes `Forwarded`, `X-Real-IP` and every `X-Forwarded-*` header, because any client can send them. If the direct peer is in `http.trustedProxies`, the headers are kept, and the client is the first untrusted address in `X-Forwarded-For` counted from the right. `X-Real-IP` is the fallback. Entries with a port resolve to the address.
 
 ```ts
 import { requestClientAddress } from 'monoripper'
@@ -83,6 +108,10 @@ Without a proxy this is the address of the direct peer.
 ## Public traffic
 
 The gateway speaks plain HTTP and does not know your users. Put a reverse proxy with TLS in front and add it to `trustedProxies`. Authentication belongs in your contexts.
+
+## Outgoing proxies
+
+If `HTTP_PROXY` is set, the runtime adds `127.0.0.1`, `localhost` and `::1` to `NO_PROXY` for itself and its replicas, so internal requests and their credentials do not go to the proxy.
 
 ## Containers
 
@@ -98,4 +127,4 @@ The state directory holds desired counts, releases, policies and the operation h
 
 ---
 
-← [Cluster](cluster.md) · [All documentation](README.md) · [Configuration](configuration.md) →
+← [Cluster](cluster.md) · [All documentation](README.md) · [Upgrade from 0.x](upgrading.md) →

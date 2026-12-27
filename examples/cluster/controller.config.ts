@@ -1,6 +1,6 @@
 import { defineConfig } from '../../src/index'
 
-// Gateway + controller. Local capacity 1: further replicas go to node agents.
+// Gateway + controller. Local capacity 2: further replicas go to node agents.
 // The certificates are the repository's test material, for a one-machine demonstration only.
 export default defineConfig({
   release: '../../.monoripper/example-release.json',

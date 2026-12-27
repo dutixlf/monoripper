@@ -30,7 +30,8 @@ let stopped = false
 const started = performance.now()
 const elapsed = () => Math.round((performance.now() - started) / 1000)
 const failures: string[] = []
-const fail = (message: string) => { failures.push(`${elapsed()}s ${message}`); console.error(`FAIL ${elapsed()}s ${message}`); if (failures.length >= 50) stopped = true }
+let lastEvent = 'none'
+const fail = (message: string) => { failures.push(`${elapsed()}s ${message}`); console.error(`FAIL ${elapsed()}s ${message} (last event: ${lastEvent})`); if (failures.length >= 50) stopped = true }
 const seen = new Map<number, string | undefined>() // Every worker PID with its start time, for the orphan check.
 const logTail: string[] = []
 
@@ -190,6 +191,7 @@ async function chaos() {
     try {
       await trackWorkers()
       const choice = round % 12 === 0 ? 'controller' : values.cluster && round % 5 === 0 ? 'agent' : values.cluster && round % 4 === 0 ? 'deploy' : random() < 0.3 ? 'scale' : 'worker'
+      lastEvent = `${choice} at ${elapsed()}s`
       if (choice === 'controller') {
         const hard = pick(2) === 0
         events[hard ? 'controller-sigkill' : 'controller-sigterm'] = (events[hard ? 'controller-sigkill' : 'controller-sigterm'] ?? 0) + 1
@@ -199,6 +201,8 @@ async function chaos() {
           if (!hard && code !== 0) fail(`controller exited with ${code} after SIGTERM: ${logTail.slice(-3).join(' | ')}`)
           controller.control.close()
           controller = await start()
+          // With node agents the runtime listens before they reconnect; replicas without a local slot follow.
+          if (values.cluster) await until(settled, 30_000)
         })
       } else if (choice === 'agent') {
         const agent = agents[pick(agents.length)]!, hard = pick(2) === 0

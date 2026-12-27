@@ -2,14 +2,14 @@
 
 You will build an app with two contexts, run them as separate processes, scale one, kill one and see the import check fail.
 
-You need Linux and Bun 1.3.13. Other Bun versions are untested.
+You need Linux and Bun 1.3.13 or newer. Monoripper is tested on 1.3.13 and 1.4.5; for production [use 1.4.4 or newer](limitations.md#platforms).
 
 ## 1. Install
 
 In a new or existing Bun project:
 
 ```sh
-bun add monoripper@prototype
+bun add monoripper
 bun add -d typescript@5.9.3
 ```
 
@@ -88,14 +88,14 @@ In a second terminal:
 
 ```console
 $ curl http://127.0.0.1:3000/api/user/status
-{"context":"user","pid":2079668}
+{"context":"user","pid":2485895}
 $ curl http://127.0.0.1:3000/api/user/status
-{"context":"user","pid":2079694}
+{"context":"user","pid":2485906}
 $ curl http://127.0.0.1:3000/api/billing/status
 {"error":"CONTEXT_UNAVAILABLE"}
 ```
 
-Two PIDs, because `user` has two replicas. `billing` is declared but was not in `initial`, so it has none and returns 503. A path nobody owns returns 404.
+Two PIDs, because `user` has two replicas. `billing` is declared but was not in `initial`, so it has none and returns 503. A path nobody owns returns 404 `NOT_FOUND`.
 
 ## 6. Start the second context
 
@@ -115,7 +115,7 @@ curl http://127.0.0.1:3000/api/billing/status
 bunx monoripper status --controller 127.0.0.1:50051 --project shop
 ```
 
-The PID is different and `status` shows `"restarts":1` for `billing`. By default a context gets three automatic restarts; [recovery](control.md#recovery) explains when the count resets.
+The PID is different and `status` shows `"restarts":1` for `billing`. The count returns to 0 after a minute without another crash. If a context keeps crashing, the pauses between attempts grow; see [recovery](control.md#recovery).
 
 Stop the runtime with Ctrl+C and start it again. `billing` comes back with one replica, because the count you set with `scale` was saved. From now on `initial` is ignored for this state directory.
 
@@ -125,10 +125,11 @@ Add `import './user'` at the top of `contexts/billing.ts` and run the check:
 
 ```console
 $ bunx monoripper check --app monoripper.app.ts
-contexts/billing.ts:1:1 IMPORT_BOUNDARY_VIOLATION: billing cannot import user: ./user; move shared logic into a shared module
+/home/you/shop/contexts/billing.ts:1:1 IMPORT_BOUNDARY_VIOLATION: billing cannot import user: ./user; move shared logic into a shared module
+{"status":"FAIL","diagnostics":[{"code":"IMPORT_BOUNDARY_VIOLATION",...}]}
 ```
 
-It exits with 1. Put it in CI, since `serve` does not run it for you. Without the import it prints `Import boundaries: PASS`.
+It exits with 1. The readable line goes to stderr and the JSON to stdout. Put the check in your CI, since `serve` does not run it for you. Without the import it prints `Import boundaries: PASS` and `{"status":"PASS","diagnostics":[]}`.
 
 ## Next
 

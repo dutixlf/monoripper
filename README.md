@@ -1,15 +1,15 @@
-![Monoripper](assets/banner.svg)
+![Monoripper](https://raw.githubusercontent.com/dutixlf/monoripper/main/assets/banner.svg)
 
 Monoripper runs the parts of one Bun app as separate processes behind one port. The code stays in one repository and one package. Each part has its own replica count, restarts on its own and can be updated on its own. Parts are ordinary `Bun.serve()` handlers or Elysia apps.
 
-> **Prototype, `0.2.0-prototype`.** The APIs will change and it is not ready for production. It runs on Linux with Bun 1.3.13. See [limitations](docs/limitations.md).
+It runs on Linux with Bun 1.3.13 or newer; for production use [Bun 1.4.4 or newer](docs/limitations.md#platforms). Read the [limitations](docs/limitations.md) before you plan around it.
 
 [Get started](docs/getting-started.md) · [Documentation](docs/README.md) · [Examples](#examples) · [Changelog](CHANGELOG.md)
 
 ## Quick start
 
 ```sh
-bun add monoripper@prototype
+bun add monoripper
 ```
 
 ```ts
@@ -63,22 +63,22 @@ Split into contexts, the report blocks only its own process, a crash stays where
 
 ## A session
 
-The app has two contexts, `user` and `billing`. The output below is real; ports are changed and long lines are cut.
+This is the app from [Getting started](docs/getting-started.md), which adds a second context, `billing`, and the [control API](docs/control.md). The output is real; long lines are cut.
 
 Start two replicas of `user` and leave `billing` off:
 
 ```console
 $ bunx monoripper serve --config monoripper.config.ts
-{"event":"listening","url":"http://127.0.0.1:3000/","workers":[{"context":"user","pid":2079668,...},{"context":"user","pid":2079694,...}]}
+{"event":"listening","url":"http://127.0.0.1:3000/","workers":[{"context":"user","pid":2485895,...},{"context":"user","pid":2485906,...}],...}
 ```
 
 Requests alternate between the two processes. `billing` is known but not running, so it answers 503:
 
 ```console
 $ curl http://127.0.0.1:3000/api/user/status
-{"context":"user","pid":2079668}
+{"context":"user","pid":2485895}
 $ curl http://127.0.0.1:3000/api/user/status
-{"context":"user","pid":2079694}
+{"context":"user","pid":2485906}
 $ curl http://127.0.0.1:3000/api/billing/status
 {"error":"CONTEXT_UNAVAILABLE"}
 ```
@@ -87,24 +87,26 @@ Turn it on without restarting anything:
 
 ```console
 $ bunx monoripper scale --controller 127.0.0.1:50051 --project shop --context billing --replicas 1 --wait
-{"context":"billing","replicas":1,"revision":1,"phase":"succeeded",...}
+Control requestId: 2999e67b-db43-4ae6-b9fb-9568da01d57e expectedRevision: 0
+{...,"context":"billing","replicas":1,"revision":1,"phase":"succeeded",...}
 $ curl http://127.0.0.1:3000/api/billing/status
-{"context":"billing","pid":2079865}
+{"context":"billing","pid":2485945}
 ```
 
 Kill it, wait a second, and a new process has taken over:
 
 ```console
-$ kill -9 2079865
+$ kill -9 2485945
 $ curl http://127.0.0.1:3000/api/billing/status
-{"context":"billing","pid":2079881}
+{"context":"billing","pid":2485966}
 ```
 
 Import one context from another and `check` refuses:
 
 ```console
 $ bunx monoripper check --app monoripper.app.ts
-contexts/billing.ts:1:1 IMPORT_BOUNDARY_VIOLATION: billing cannot import user: ./user; move shared logic into a shared module
+.../contexts/billing.ts:1:1 IMPORT_BOUNDARY_VIOLATION: billing cannot import user: ./user; move shared logic into a shared module
+{"status":"FAIL","diagnostics":[...]}
 ```
 
 ## What it does
@@ -122,9 +124,13 @@ The published package has no runtime dependencies. `elysia` and `typescript` are
 
 ## When to use something else
 
-- You need production stability now, or a gateway that survives the loss of its machine. There is one controller and it has no failover.
+- You need a gateway that survives the loss of its machine. There is one controller and one gateway without failover, and restarting them interrupts traffic.
+- You need gradual rollouts or a rollback that starts by itself. A deploy switches all replicas of a context at once.
+- You need jobs that run exactly once.
 - You run code you do not trust. Contexts are processes, not sandboxes.
-- Parts of the system are not written for Bun.
+- You do not run Linux with glibc, or parts of the system are not written for Bun.
+
+The gateway speaks plain HTTP and does not know your users. Put a [proxy with TLS](docs/operations.md#public-traffic) in front of it.
 
 [Concepts](docs/concepts.md) explains how the pieces fit and what happens when each one fails.
 
@@ -137,6 +143,7 @@ The published package has no runtime dependencies. `elysia` and `typescript` are
 | [Contexts](docs/contexts.md) | [SDK](docs/sdk.md) | [Roadmap](specs/ROADMAP.md) |
 | [Releases](docs/releases.md) | [Error codes](docs/errors.md) | [Security review](specs/security/REVIEW.md) |
 | [Cluster](docs/cluster.md) | [Limitations](docs/limitations.md) | [Issues](https://github.com/dutixlf/monoripper/issues) |
+| [Operations](docs/operations.md) | [Upgrade from 0.x](docs/upgrading.md) | |
 
 ## Examples
 

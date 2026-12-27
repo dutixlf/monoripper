@@ -10,14 +10,14 @@ bun install --frozen-lockfile
 bun src/cli.ts serve --config examples/local/monoripper.config.ts
 ```
 
-Open `http://127.0.0.1:3000/api/user/status`. Use Bun 1.3.13, and Bun for installing too, not npm. `nix develop` gives you the pinned Bun, bun2nix and Python; the flake refuses to evaluate if its Bun differs from `.bun-version`.
+Open `http://127.0.0.1:3000/api/user/status`. Use Bun 1.3.13, the version in `.bun-version`, and Bun for installing too, not npm. The test suite also passes on 1.4.5. `nix develop` gives you the pinned Bun, bun2nix and Python; the flake refuses to evaluate if its Bun differs from `.bun-version`.
 
 ## Where things are
 
 | Path | Contents |
 | --- | --- |
 | [`src/`](../src) | The package. `cli.ts` is the CLI and `index.ts` the SDK |
-| [`tests/`](../tests) | `unit`, `e2e`, `compat`, `container`, `autobahn` |
+| [`tests/`](../tests) | `unit`, `e2e`, `compat`, `container`, `autobahn`, `soak` |
 | [`examples/`](../examples) | Apps you can run, also used by tests |
 | [`docs/`](README.md) | This documentation |
 | [`specs/`](../specs/README.md) | Design, decisions, plans and verification records |
@@ -30,10 +30,26 @@ bun test tests
 bun run build
 bun run test:package
 bun run test:landing
-python3 scripts/check-specs.py
+bun run check:specs
 ```
 
 `bun test tests` covers contexts, control, releases, registry, cluster and autoscaling. It starts real processes and kills them with SIGKILL. The PostgreSQL test starts a temporary PostgreSQL 18 and needs a non-root user. The registry test for a full disk needs `bash`.
+
+One test needs a second Bun binary with the same major version, and is skipped without it. It checks that a deployed release survives a Bun upgrade:
+
+```sh
+MONORIPPER_TEST_OTHER_BUN=/path/to/other/bun bun test tests/e2e/release-bun-version.test.ts
+```
+
+`check:specs` checks the structure of `specs/`, and links and anchors in the README, `docs/`, `examples/` and `specs/`.
+
+The soak test is run on request:
+
+```sh
+bun run test:soak --minutes 10
+```
+
+It starts the real CLI under HTTP and WebSocket load, kills replicas and the controller, scales contexts, and checks response bodies, recovery, leaked processes and memory. `--concurrency` (24) and `--seed` (1) change the load.
 
 Two suites need rootless Podman and are run on request:
 
@@ -44,7 +60,7 @@ nix shell nixpkgs#podman -c bun run test:autobahn
 
 They fail when Podman is missing; they do not skip.
 
-[`tests/compat/bun-websocket.test.ts`](../tests/compat/bun-websocket.test.ts) watches the Bun 1.3.13 quirks that the WebSocket relay works around. If one of its tests fails after a Bun upgrade, its name tells you which workaround to look at again.
+[`bun-websocket.test.ts`](../tests/compat/bun-websocket.test.ts) and [`bun-http.test.ts`](../tests/compat/bun-http.test.ts) in `tests/compat` watch the Bun behaviour that Monoripper works around, with the release that changed it. If one of their tests fails after a Bun upgrade, its name tells you which workaround to look at again.
 
 ## Elysia and PostgreSQL
 
@@ -86,9 +102,9 @@ Only with the maintainer's approval, from a clean feature branch:
 bash scripts/land-branch.sh feat/my-change
 ```
 
-It runs the type check, tests, package smoke test, spec checks and a secret scan, then fast-forwards `main` and pushes both branches atomically. It never force-pushes or resets. If the push fails, fix the cause, go back to the feature branch and run it again. It does not publish to npm.
+It runs the type check, tests, package smoke test, documentation checks, the tests of the landing script itself and a secret scan, then fast-forwards `main` and pushes both branches atomically. It never force-pushes or resets. If the push fails, fix the cause, go back to the feature branch and run it again. It does not publish to npm.
 
-The scan, [`scripts/check-secrets.sh`](../scripts/check-secrets.sh), needs [gitleaks](https://github.com/gitleaks/gitleaks) 8.19 or newer and covers the whole history and commit messages. Without gitleaks nothing is pushed.
+The scan, [`scripts/check-secrets.sh`](../scripts/check-secrets.sh), needs [gitleaks](https://github.com/gitleaks/gitleaks) 8.19 or newer and covers the whole history and commit messages. Without gitleaks nothing is pushed. `MONORIPPER_PRIVATE_PATTERNS` can name a file outside the repository with regular expressions, one per line, for private names that must not appear in new commits.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 # Monoripper documentation
 
-These pages describe `0.2.0-prototype`. Older versions are in the [changelog](../CHANGELOG.md).
+These pages describe `1.0.0`. If you run a 0.x version, read [Upgrade from 0.x](upgrading.md) first. What changed in each version is in the [changelog](../CHANGELOG.md).
 
 ## Start here
 
@@ -16,6 +16,7 @@ These pages describe `0.2.0-prototype`. Older versions are in the [changelog](..
 - [Releases](releases.md): pack, publish, deploy, roll back
 - [Cluster and autoscaling](cluster.md)
 - [Operations](operations.md): probes, metrics, logs, proxies, containers
+- [Upgrade from 0.x](upgrading.md): breaking changes, state files, going back
 
 ## Reference
 
@@ -31,15 +32,19 @@ These pages describe `0.2.0-prototype`. Older versions are in the [changelog](..
 | move an existing Elysia router into a context | [Contexts](contexts.md#elysia) |
 | share a database pool inside a context | [Resources](contexts.md#resources) |
 | run a cron job once | [Background contexts](contexts.md#background-contexts) |
+| keep an SSE stream open | [Streaming](websocket.md#streaming-and-sse) |
 | call one context from another | [Calls between contexts](contexts.md#calls-between-contexts) |
 | get the real client IP behind a proxy | [Client addresses](operations.md#client-addresses-behind-a-proxy) |
 | change the replica count without a restart | [Scaling](control.md#scale-a-context) |
 | retry a CI deploy safely | [Safe retries](control.md#safe-retries) |
 | ship one context and leave the rest alone | [Deploy](releases.md#deploy) |
 | undo a deploy | [Roll back](releases.md#roll-back) |
+| delete old releases | [Clean up](releases.md#clean-up) |
 | add a machine | [Cluster](cluster.md#add-a-node) |
+| replace a cluster certificate | [Certificates](cluster.md#certificates) |
 | scale with load | [Autoscaling](cluster.md#autoscaling) |
 | set up liveness and readiness probes | [Probes](operations.md#probes) |
+| find out why a replica keeps dying | [Recovery](control.md#recovery) |
 | find out what an error means | [Error codes](errors.md) |
 
 ## Project

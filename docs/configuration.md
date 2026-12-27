@@ -1,6 +1,6 @@
 # Configuration
 
-There are three config files, each selected explicitly with `--config`: one for the [runtime](#runtime), one for the [registry](#registry) and one for a [node agent](#node-agent). They are TypeScript or JavaScript modules with a default export. Unknown options are errors.
+There are three config files, each selected explicitly with `--config`: one for the [runtime](#runtime), one for the [registry](#registry) and one for a [node agent](#node-agent). They are TypeScript or JavaScript modules with a default export. Unknown options are errors, and an invalid config ends the command with [exit code 2](cli.md#output-and-exit-codes).
 
 A config is trusted code. There is no file discovery and no hot reload.
 
@@ -36,7 +36,7 @@ Set exactly one of `app` and `release`.
 | --- | --- | --- |
 | `http.host` | `127.0.0.1` | Gateway address |
 | `http.port` | `3000` | `0` picks a free port |
-| `http.maxRequestBodyBytes` | 16 MiB | Limit for HTTP request bodies |
+| `http.maxRequestBodyBytes` | 16 MiB | Limit for HTTP request bodies. A larger one gets 413. WebSocket messages have their own limit |
 | `http.trustedProxies` | none | IPs or CIDRs whose [forwarding headers](operations.md#client-addresses-behind-a-proxy) are believed. At most 256 |
 | `http.websocket.maxMessageBytes` | 1 MiB | Largest message in either direction |
 | `http.websocket.maxConnections` | `1024` | Open and pending sockets |
@@ -49,9 +49,14 @@ Set exactly one of `app` and `release`.
 | --- | --- | --- |
 | `lifecycle.startupTimeoutMs` | `15000` | Time for a replica to become ready |
 | `lifecycle.shutdownTimeoutMs` | `10000` | Time to drain and clean up before the process is killed |
-| `lifecycle.requestTimeoutMs` | `30000` | Limit for the whole response, streams included |
-| `recovery.maxRestarts` | `3` | Automatic restarts per context, 0 to 100. `0` turns recovery off |
-| `recovery.backoffMs` | `100` | Delay before a restart |
+| `lifecycle.requestTimeoutMs` | `30000` | Time from the request to the response headers, a request body the handler waits for included. Then 504 |
+| `lifecycle.streamIdleTimeoutMs` | `300000` | Longest silence of a [response body](websocket.md#streaming-and-sse) before it is cut. `0` turns the limit off |
+| `recovery.maxRestarts` | `3` | Attempts per context before the restart budget counts as exhausted, 0 to 100. `0` turns recovery off |
+| `recovery.backoffMs` | `100` | Pause before the first attempt. It doubles with each further one |
+| `recovery.maxBackoffMs` | `30000`, or `backoffMs` if that is larger | Longest pause, and the pause once the budget is exhausted. At least `backoffMs` |
+| `recovery.resetAfterMs` | `60000` | How long all replicas must stay ready before the count returns to 0 |
+
+[Recovery](control.md#recovery) explains how these work together.
 
 ### control
 
@@ -78,13 +83,15 @@ The admin listener starts only when `admin` is present.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `registry` | none | `{ url, tokenEnv, caFile? }`, where deployed digests come from |
+| `registry` | none | `{ url, tokenEnv, caFile? }`, where deployed digests come from. HTTPS, or HTTP on loopback |
 | `cluster.tls` | required | `{ certFile, keyFile }` of the endpoint agents connect to |
 | `cluster.caFile` | required | CA that signed the agents' certificates |
 | `cluster.tokenEnv` | required | Name of the variable with the cluster secret |
 | `cluster.host` | `127.0.0.1` | |
 | `cluster.port` | a free port | Set it so agents have a fixed address |
-| `cluster.heartbeatTimeoutMs` | `5000` | Silence after which a node is unhealthy |
+| `cluster.heartbeatTimeoutMs` | `5000` | Silence after which a node is unhealthy. Also how long a node that could not take a replica is skipped |
+
+`registry` and `cluster` are errors together with `app`.
 
 ### Other options
 
@@ -95,10 +102,10 @@ The admin listener starts only when `admin` is present.
 | `autoscale.intervalMs` | `1000` | Sampling interval |
 | `autoscale.upWindowMs` | `10000` | Window averaged for scaling up |
 | `autoscale.downWindowMs` | `60000` | Window whose peak decides scaling down |
-| `autoscale.cooldownMs` | `30000` | Pause after a change |
+| `autoscale.cooldownMs` | `30000` | Pause after a change, also after one that failed |
 | `autoscale.maxStep` | `2` | Largest change at once |
 
-The `autoscale` timings do nothing until a context has a [policy](cluster.md#autoscaling).
+The `autoscale` timings do nothing until a context has a [policy](cluster.md#autoscaling). They must satisfy `intervalMs <= upWindowMs <= downWindowMs` and `downWindowMs >= 2 × intervalMs`, or the windows would never hold enough samples.
 
 ### Paths and priority
 
@@ -156,12 +163,12 @@ export default defineNode({
 | `listen` | required | `{ host?, port?, tls }`, the agent's private listener |
 | `advertise` | required | HTTPS origin under which the controller reaches `listen` |
 | `registry` | none | `{ url, tokenEnv, caFile? }` |
-| `dataDir` | required | Release cache |
+| `dataDir` | required | Release cache and the working directories of contexts |
 | `capacity.maxReplicas` | `64` | 0 to 64 |
-| `heartbeatMs` | `1000` | 10 to 60000 |
+| `heartbeatMs` | `1000` | Pause between heartbeats, 10 to 60000. The agent shortens it to a quarter of the controller's `heartbeatTimeoutMs` if that is less |
 | `http.websocket` | as above | Keep it equal to the controller's |
 | `logging`, `env` | as above | |
 
 ---
 
-← [Operations](operations.md) · [All documentation](README.md) · [CLI](cli.md) →
+← [Upgrade from 0.x](upgrading.md) · [All documentation](README.md) · [CLI](cli.md) →

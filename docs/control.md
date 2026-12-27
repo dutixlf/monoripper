@@ -35,7 +35,7 @@ bunx monoripper scale --controller 127.0.0.1:50051 --project shop --context user
 
 Growing starts new replicas first. If one does not start, the old ones stay and the desired count goes back.
 
-Shrinking takes replicas out of routing, lets open responses finish and then stops them. Replicas that miss `lifecycle.shutdownTimeoutMs` are killed and the operation reports it. A context scaled to `0` answers 503. If its cleanup fails, it stays off.
+Shrinking takes replicas out of routing, lets requests and responses finish and then stops them. Bodies that are still open shortly before `lifecycle.shutdownTimeoutMs` are [ended by the gateway](websocket.md#streaming-and-sse), so clients of endless streams must reconnect. A replica with an unanswered request at the limit is killed and the operation reports it. A context scaled to `0` answers 503. If its cleanup fails, it stays off.
 
 While an [autoscaling policy](cluster.md#autoscaling) is active, `scale` is refused with `AUTOSCALE_ACTIVE`.
 
@@ -47,8 +47,9 @@ While an [autoscaling policy](cluster.md#autoscaling) is active, `scale` is refu
 | --- | --- |
 | `revision` | Goes up with every accepted change |
 | `persistent` | Whether state is saved to disk |
-| `healthy` | `false` after a failed write to the state directory |
-| `contexts[]` | `desiredReplicas`, `readyReplicas`, `restarts`, `error`, and in release mode `release`, `servingRelease`, `lastGoodRelease`, `autoscale` |
+| `healthy` | `false` while a context has fewer ready replicas than desired, while state cannot be written, and during shutdown |
+| `error` | Only while state cannot be written: `STATE_WRITE_FAILED` |
+| `contexts[]` | `desiredReplicas`, `readyReplicas`, `restarts`, `error`, `autoscale` if a policy is set, and in release mode `release`, `servingRelease`, `lastGoodRelease` |
 | `workers[]` | `context`, `pid`, `ready`, `draining`, and `release` and `node` where they apply |
 | `nodes[]` | Only with a [cluster](cluster.md) |
 
@@ -60,7 +61,9 @@ Each change is an operation with an id. It goes from `accepted` to `applying` to
 bunx monoripper operation --controller 127.0.0.1:50051 --project shop --id <operationId> --wait
 ```
 
-A context has one active operation at a time. A second one is refused with `BUSY`.
+A context has one active operation at a time. A second one is refused with `BUSY`. Different contexts deploy, drain, scale and recover independently of each other.
+
+An operation that a controller crash interrupted is applied again at the next start. If the controller stops during three such replays in a row, the next start fails the operation with `REPLAY_LIMIT` and rolls it back like any other failed operation.
 
 ## Safe retries
 
@@ -70,29 +73,45 @@ If the connection drops after you sent a change, you do not know whether it was 
 Control requestId: cc50c862-60d9-4adf-b4f8-7e0979e41b19 expectedRevision: 0
 ```
 
-Repeat `scale` with the same `--request-id` and `--expected-revision`. You get the original operation back, and nothing happens twice. The same id with a different change is refused with `ALREADY_EXISTS`. If someone else changed the state in between, a new request gets `CONFLICT`; read the status and decide again.
+Repeat `scale` with the same `--request-id` and `--expected-revision`. You get the original operation back, and nothing happens twice. The same id with a different change is refused with `ALREADY_EXISTS`. If someone else changed the state in between, a new request is refused with `ABORTED: State revision changed`; read the status and decide again.
 
 For `deploy`, a fixed `--request-id` is enough. In CI use the run number.
 
+This works for the last 1000 finished operations, and separately for the last 100 of the autoscaler. After that an id counts as new. A late `scale` retry then fails because of its old revision, but a late `deploy` retry reads the current revision and deploys again. So do not retry a deploy more than 1000 operations later.
+
 ## Saved state
 
-State is saved when `control` or `dataDir` is set, and always in release mode. It holds desired counts, releases, policies and past operations. PIDs and in-flight requests are not saved.
+State is saved when `control` or `dataDir` is set, and always in release mode. It holds desired counts, releases, policies and recent operations. PIDs and in-flight requests are not saved.
 
 - After the first start, saved counts win over `initial`. Your config file is never rewritten.
 - The directory must be on a local disk, one per controller. Do not use NFS. A lock stops a second controller with `STATE_LOCKED` and is released when the process dies.
 - It needs Linux with glibc.
 - Snapshots are written with fsync and an atomic rename.
-- Damaged state, or a manifest whose set of contexts changed, stops startup. Nothing is reset silently.
-- After a failed write, changes are refused until you repair the disk and restart.
-- 10,000 request ids are kept. After that new changes are refused with `CAPACITY_EXCEEDED`, because dropping old ids would break retries.
+- Damaged state, or a source-mode manifest whose set of contexts changed, stops startup with `INVALID_STATE` and the reason. Nothing is reset silently.
+- Active operations are never dropped. Of the finished ones the last 1000 are kept, plus the last 100 of the autoscaler. A longer history from an older version is trimmed when the file is opened.
+- `revision` is a 32-bit number. At its limit changes are refused with `CAPACITY_EXCEEDED` and replicas keep running; continue with a new `dataDir`.
 
-If a saved context cannot start when the runtime starts, the whole start fails and the control API is not up yet. Fix the cause first, then start again.
+If a saved context cannot start when the runtime starts, the whole start fails and the control API is not up yet. Fix the cause first, then start again. In a [cluster](cluster.md) a missing node or missing capacity does not stop the start; those replicas are placed later.
+
+### When the state disk fails
+
+If a write fails, for example because the disk is full, that change is rejected and further ones are refused with `STATE_UNAVAILABLE`. Replicas keep serving, and crashed ones are still replaced. `status` shows `"healthy":false` with the error `STATE_WRITE_FAILED`, and [`/-/readyz`](operations.md#probes) returns 503.
+
+The runtime tries the write again every 5 seconds. Once it succeeds, changes are accepted again and interrupted operations continue. No restart is needed.
 
 ## Recovery
 
-A replica that dies is restarted after `recovery.backoffMs`, 100 ms by default. Each context has `recovery.maxRestarts` attempts, 3 by default. When they are used up, `status` shows `RESTART_BUDGET_EXHAUSTED`, the desired count stays, and nothing more happens until you act.
+A replica that dies is replaced automatically. The count of attempts is kept per context. With the default settings:
 
-A new operation on the context or a controller restart gives it a fresh budget.
+1. The first attempt starts after 100 ms (`recovery.backoffMs`). Each further one doubles the pause, up to 30 seconds (`recovery.maxBackoffMs`). An attempt starts the missing replicas and keeps the ones that come up.
+2. After 3 attempts (`recovery.maxRestarts`) the restart budget is exhausted. `status` shows `RESTART_BUDGET_EXHAUSTED`, and attempts go on every 30 seconds. So a context whose database was down comes back without you.
+3. When all desired replicas have been ready for 60 seconds (`recovery.resetAfterMs`) without another exit, the count returns to 0.
+
+The desired count never drops by itself. An operation from an operator, a newly connected node or a controller restart also resets the count, and the missing replicas are started at once.
+
+`maxRestarts: 0` turns recovery off. Missing replicas then stay down, with `RESTART_BUDGET_EXHAUSTED` in `status`, until you change the context or restart the runtime.
+
+`status` and the logs name the [error code](errors.md#in-the-status), not the message your code threw. Log it in the context if you need it.
 
 ## Use it from code
 
@@ -118,6 +137,13 @@ try {
 All methods are listed in the [SDK reference](sdk.md#connectcontrol).
 
 From other languages, use any gRPC client with [`control.proto`](../src/control.proto), which is also in the package as `dist/control.proto`. It is unary gRPC with an `authorization: Bearer <secret>` header. Messages are limited to 1 MiB and compression is not supported.
+
+The listener checks the secret before it reads a request body. Its limits:
+
+- 128 connections with 100 concurrent calls each. When it is full, connections without an authorized call are closed first.
+- 10 seconds until the first authorized call, TLS handshake included
+- 10 seconds for a request to arrive, and 10 for its response to be read
+- 5 minutes for a connection without calls. gRPC clients reconnect on their next call
 
 ---
 

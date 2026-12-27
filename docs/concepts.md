@@ -50,7 +50,9 @@ In release mode the config has `release` and the runtime runs a packed archive. 
 3. It removes hop-by-hop headers, `x-monoripper-*` headers and [untrusted forwarding headers](operations.md#client-addresses-behind-a-proxy), then adds a trace id, a request id and a deadline.
 4. The replica answers and the body streams back.
 
-The gateway does not follow redirects and does not retry. If the replica fails before sending headers, the client gets 502, or 504 when `requestTimeoutMs` ran out. If time runs out after the body has started, the stream is cut and the status stays what it was.
+The gateway does not follow redirects and never sends a request to a replica twice. If the replica fails before sending headers, the client gets 502, or 504 when `lifecycle.requestTimeoutMs` ran out. That limit covers the time to the response headers, not the body. A body that starts and then fails is cut: the status stays what it was, and the connection closes without the final chunk, so the client can tell. The [streaming](websocket.md#streaming-and-sse) section has the limits for bodies.
+
+A client connection without a request in progress closes after 30 seconds.
 
 ## What happens during a deploy
 
@@ -59,22 +61,22 @@ The gateway does not follow redirects and does not retry. If the replica fails b
 3. Once all are ready, routing switches in one step.
 4. Old replicas finish the requests they have and exit.
 
-A failure before step 3 leaves the old release serving. After a controller crash the operation is replayed from disk.
+A failure before step 3 leaves the old release serving. After a controller crash the operation is [applied again](control.md#operations) at the next start. Contexts do not wait for each other: a slow deploy of one does not hold up another.
 
 ## What happens on failure
 
 | What fails | What happens |
 | --- | --- |
-| A replica crashes | It is restarted, up to 3 times per context by default. Its WebSockets close with 1012. |
+| A replica crashes | A new one starts after 100 ms. If that fails too, the [pauses grow](control.md#recovery) up to 30 seconds. Responses in progress are cut and its WebSockets close with 1012. |
 | A new replica does not start | The old replicas stay and the desired count goes back. |
-| A node stops sending heartbeats | Its replicas leave routing and replacements start where there is room. |
+| A node stops sending heartbeats | Its replicas leave routing and replacements start where there is room. The old processes [may still run](cluster.md#partitions). |
 | The registry is down | Cached releases still start. A digest that is not cached fails before the switch. |
-| The controller crashes | Ingress stops until it is back. Replicas notice the lost parent and exit. |
-| The state disk fails | Changes are refused until you repair it and restart. |
+| The controller crashes | Ingress stops until it is back. Replicas on its machine notice the lost parent and exit. Node agents keep theirs until the new controller tells them to stop. |
+| The state disk fails | Replicas keep serving and crashed ones are replaced. Changes are refused until [writes work again](control.md#when-the-state-disk-fails). |
 
 ## What Monoripper does not do
 
-It does not sandbox contexts, authenticate your users, terminate public TLS or make the controller redundant. The full list is in [limitations](limitations.md).
+It does not sandbox contexts, authenticate your users, terminate public TLS, roll out gradually or make the controller redundant. The full list is in [limitations](limitations.md).
 
 ---
 

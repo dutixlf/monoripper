@@ -172,7 +172,9 @@ export default defineContext({
 })
 ```
 
-Pass `request` and the call inherits its trace id and the time it has left. The path is routed by ownership like a public request, so an unknown path is 404 and a stopped context is 503. It works across machines.
+Pass `request` and the call inherits its trace id and the time it has left. The time spent in your handler counts, and the limit covers the response headers of the call; its body may take longer. The path is routed by ownership like a public request, so an unknown path is 404 and a stopped context is 503. It works across machines.
+
+A call is sent once. If it fails, nothing repeats it, so decide yourself whether a retry is safe. Outside a running context `services.fetch` throws `SERVICES_UNAVAILABLE`.
 
 `requestContext(request)` returns:
 
@@ -180,7 +182,7 @@ Pass `request` and the call inherits its trace id and the time it has left. The 
 | --- | --- |
 | `traceId` | From a valid W3C `traceparent` header, otherwise new |
 | `requestId` | New for every hop |
-| `deadline` | Epoch milliseconds after which the gateway gives up |
+| `deadline` | Epoch milliseconds by which the gateway expects the response headers |
 | `caller` | The calling context. Absent for public requests |
 | `claims` | What the caller passed, limited to the names in [`services.claims`](configuration.md#other-options) |
 
@@ -188,9 +190,9 @@ No claims are allowed by default. List them in the config: `services: { claims: 
 
 ## Startup, shutdown and errors
 
-A replica starts its resources, imports the context, calls `create` and then reports ready. If anything throws, it cleans up and the start fails with `CONTEXT_START_FAILED`. The limit is `lifecycle.startupTimeoutMs`.
+A replica starts its resources, imports the context, calls `create` and then reports ready. If anything throws, it cleans up and the start fails with `CONTEXT_START_FAILED`. The limit is `lifecycle.startupTimeoutMs`. When the whole runtime starts, `serve` prints the message of the error. A failed restart, scale or deploy later shows only the code in `status` and in the logs, so log the error in your own code before you throw it.
 
-On shutdown it leaves routing, finishes open responses, stops the server, runs `stop()` and releases resources. The limit is `lifecycle.shutdownTimeoutMs`, after which the process is killed. If the controller disappears, replicas shut themselves down.
+On shutdown a replica leaves routing, finishes requests and responses, stops the server, runs `stop()` and releases resources. All of it has to fit into `lifecycle.shutdownTimeoutMs`. Shortly before that, 2 seconds or half of the limit if that is less, the gateway ends bodies that are still open, so an endless stream does not cost the replica its cleanup. A request without response headers at the limit gets the process killed, and the operation reports `SHUTDOWN_TIMEOUT`. If the controller disappears, replicas on its machine shut themselves down within the same limit.
 
 An unhandled exception gives the client `500 {"error":"INTERNAL_ERROR"}` without details. Your own error handlers run first. To see the message, pass [`onDiagnostic`](sdk.md#serve) to programmatic `serve`. Messages can contain user data, so filter them before you store them.
 
@@ -202,13 +204,15 @@ A context may also export `metrics()`; see [application metrics](operations.md#a
 bunx monoripper check --app monoripper.app.ts
 ```
 
-It reads imports, re-exports, `require` calls, tsconfig aliases and dynamic imports with a literal path. Nothing is executed. The rules:
+It reads imports, re-exports, `require`, `module.require` and `import.meta.require` calls, tsconfig aliases and dynamic imports with a literal path. The manifest is loaded, your contexts are not executed. The rules:
 
 - a context may not import another context
 - a shared module may not import a context
 - dynamic imports with a computed path are rejected
 
 A context's territory is the directory of its entry file. If several entries share a directory, it is only the entry file itself. To set it by hand, give the context a `root` and keep each implementation in its own directory.
+
+Every module resolves with the nearest `tsconfig.json` above it, as in Bun. Set `tsconfig` in the app manifest to use one file for all.
 
 npm packages are not analyzed. The check is not a sandbox and does not replace the type checker. `serve` does not run it, `pack` does.
 

@@ -49,7 +49,7 @@ The soak test is run on request:
 bun run test:soak --minutes 10
 ```
 
-It starts the real CLI under HTTP and WebSocket load, kills replicas and the controller, scales contexts, and checks response bodies, recovery, leaked processes and memory. `--concurrency` (24) and `--seed` (1) change the load.
+It starts the real CLI under HTTP and WebSocket load, kills replicas and the controller, scales contexts, and checks response bodies, recovery, leaked processes and memory. `--concurrency` (24) and `--seed` (1) change the load. With `--cluster` it runs releases on two node agents as well, deploys under load, and kills and stops agents.
 
 Two suites need rootless Podman and are run on request:
 

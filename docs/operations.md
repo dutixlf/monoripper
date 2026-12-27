@@ -82,16 +82,22 @@ The runtime's own events have `component: "monoripper"`:
 | --- | --- |
 | `worker_ready`, `worker_exited` | A replica started or ended, the latter with `exitCode` |
 | `recovery_scheduled` | A replica is missing. Has `code`, `restarts`, `exhausted` and `delayMs` |
-| `lifecycle_failed` | A lifecycle change failed unexpectedly |
+| `recovery_failed`, `operation_failed` | A replacement, or an operation such as a scale or deploy, failed. Has `code` and `message` |
+| `lifecycle_failed` | A lifecycle change failed unexpectedly. Has `code` and `message` |
 | `diagnostic` | An error in a context, by [code](errors.md#diagnostics). The message is left out |
 | `diagnostic_sink_failed` | Your `onDiagnostic` threw |
 | `releases_removed`, `release_cleanup_failed` | [Cleanup](releases.md#clean-up) of the release cache |
 | `log_lines_dropped` | Lines lost because nobody read the output |
-| `controller_connected`, `controller_unavailable`, `worker_stop_failed` | From node agents, with `node` |
+| `controller_connected`, `controller_unavailable`, `worker_start_failed`, `worker_stop_failed` | From node agents, with `node` |
 
-With the default `text`, replica output passes through unchanged. The runtime then prints only a few lines of its own to stderr, starting with `[monoripper]`. Crashes and restarts are not among them; for those use `json` or the metrics.
+With the default `text`, replica output passes through unchanged. The runtime then prints only its errors, crashes and restarts included, to stderr:
 
-There is no access log, and error messages from your code are not logged by the runtime. To receive them, use [`onDiagnostic`](sdk.md#serve).
+```text
+[monoripper] worker_exited context=api worker=41250 exitCode=137
+[monoripper] recovery_failed context=api code=CONTEXT_START_FAILED message="api: dependency is down"
+```
+
+There is no access log. The message of an error your code throws is logged only when it keeps a replica from starting or makes an operation fail, so keep secrets out of those messages. Errors in request handlers are logged by code alone; to receive their messages, use [`onDiagnostic`](sdk.md#serve).
 
 ## Client addresses behind a proxy
 

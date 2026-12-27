@@ -62,8 +62,8 @@ out_of_scope:
     reason: The application and a separate migration process own this responsibility.
   - item: Web frameworks other than Elysia and plain Bun.serve, and runtimes other than Bun, in the first version.
     reason: Deferred until the model is validated on Bun. Bun.serve contexts were added before publication (ADR 0004).
-  - item: Endless HTTP streams beyond the request timeout and cross-replica WebSocket fan-out.
-    reason: WebSocket relay and bounded SSE are in e01s04; longer HTTP streams and fan-out need a separate contract.
+  - item: Cross-replica WebSocket fan-out.
+    reason: WebSocket relay is in e01s04 and unlimited HTTP streams are in 1.0.0; fan-out needs a separate contract.
   - item: Safe multi-tenant execution of untrusted user applications.
     reason: Processes inside a container are not a sandbox for hostile code.
   - item: Exactly-once guarantees for background jobs and external operations.
@@ -71,13 +71,13 @@ out_of_scope:
   - item: Git integration in release management.
     reason: Rejected during discussion. CI delivers a built release to the registry.
 constraints:
-  distribution: One npm package, `monoripper`, published under the `prototype` dist-tag.
+  distribution: One npm package, `monoripper`, published on npm.
   first_framework: Bun.serve handlers or Elysia (optional peer)
   first_runtime: Bun
   deployment: Linux and containers. Other operating systems are outside the first verified matrix.
   architecture_policy: Import linting and explicit errors are sufficient for the prototype.
   secrets: Exclude from source, releases, manifests, and logs.
-  planning: All documented APIs are provisional until the first published release. A prototype implements every in-scope item.
+  planning: The documented APIs are stable since 1.0.0; breaking changes need a new major version.
   budget: Not specified. Do not promise timelines or performance without measurements.
 success_criteria:
   - Starting user does not execute billing or its resources.

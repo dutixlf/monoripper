@@ -64,7 +64,7 @@ Preserve status, required headers, and separate Set-Cookie values. Remove hop-by
 Client abort cancels the upstream request. Decrement in-flight only after the body ends, not after receiving headers.
 An upstream failure does not prove that an operation did not execute.
 WebSocket upgrades follow the same ownership/header rules and are relayed per [e01s04](../epics/e01-local-runtime/e01s04-websocket.md). Other upgrades return 501.
-SSE and other streaming responses pass through unbuffered but stay bounded by the request deadline; endless streams are not guaranteed.
+SSE and other streaming responses pass through unbuffered. The request deadline covers the response headers; the body is bounded by silence (`streamIdleTimeoutMs`), not by length.
 
 ## 3. Drain
 

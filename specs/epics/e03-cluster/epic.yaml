@@ -1,6 +1,6 @@
 id: e03
 title: Multiple nodes and bounded autoscaling
-status: in_progress
+status: implemented
 planning_status: detailed
 purpose: Place replicas on connected machines while preserving request metadata and capacity limits.
 depends_on: [e02]
@@ -10,21 +10,21 @@ stories:
     title: Remote replica and request context
     delta: ADDED
     bcps: 8
-    status: awaiting_uat
+    status: implemented
     spec: e03s01-remote-replica.md
     tasks: e03s01-tasks.yaml
   - id: e03s02
     title: Node placement and recovery
     delta: ADDED
     bcps: 8
-    status: awaiting_uat
+    status: implemented
     spec: e03s02-placement-recovery.md
     tasks: e03s02-tasks.yaml
   - id: e03s03
     title: Bounded autoscaling
     delta: ADDED
     bcps: 5
-    status: awaiting_uat
+    status: implemented
     spec: e03s03-autoscaling.md
     tasks: e03s03-tasks.yaml
 constraints:

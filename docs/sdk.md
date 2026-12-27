@@ -62,7 +62,7 @@ It takes the options of the [runtime config](configuration.md#runtime), with `ap
 | --- | --- |
 | `root` | Base for relative paths. Defaults to the working directory |
 | `startupSignal` | Cancels startup. Once `serve` has resolved, use `stop()` |
-| `onDiagnostic` | Receives errors from contexts. Messages may contain user data |
+| `onDiagnostic` | Receives errors from contexts, and failed recoveries and operations. Messages may contain user data |
 
 It does not run the [import check](contexts.md#the-import-check). `monoripper.serve` is the same function.
 

@@ -190,7 +190,7 @@ No claims are allowed by default. List them in the config: `services: { claims: 
 
 ## Startup, shutdown and errors
 
-A replica starts its resources, imports the context, calls `create` and then reports ready. If anything throws, it cleans up and the start fails with `CONTEXT_START_FAILED`. The limit is `lifecycle.startupTimeoutMs`. When the whole runtime starts, `serve` prints the message of the error. A failed restart, scale or deploy later shows only the code in `status` and in the logs, so log the error in your own code before you throw it.
+A replica starts its resources, imports the context, calls `create` and then reports ready. If anything throws, it cleans up and the start fails with `CONTEXT_START_FAILED`. The limit is `lifecycle.startupTimeoutMs`. When the whole runtime starts, `serve` prints the message of the error. When a restart, scale or deploy fails later, `status` shows only the code and the [log](operations.md#logs) has the message.
 
 On shutdown a replica leaves routing, finishes requests and responses, stops the server, runs `stop()` and releases resources. All of it has to fit into `lifecycle.shutdownTimeoutMs`. Shortly before that, 2 seconds or half of the limit if that is less, the gateway ends bodies that are still open, so an endless stream does not cost the replica its cleanup. A request without response headers at the limit gets the process killed, and the operation reports `SHUTDOWN_TIMEOUT`. If the controller disappears, replicas on its machine shut themselves down within the same limit.
 

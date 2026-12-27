@@ -95,7 +95,7 @@ A deploy can also fail with a code [from the registry](#from-the-registry-and-re
 
 ## Diagnostics
 
-Errors inside a running replica. They go to [`onDiagnostic`](sdk.md#serve) with the message. Without it the runtime logs only the code.
+Errors inside a running replica. They go to [`onDiagnostic`](sdk.md#serve) with the message. Without it the runtime logs only the code. `onDiagnostic` also receives failed recoveries and operations, with the codes [above](#in-the-status).
 
 | Code | Meaning |
 | --- | --- |

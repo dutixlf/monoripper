@@ -1,6 +1,6 @@
 id: e01
 title: Local contexts and lifecycle
-status: in_progress
+status: implemented
 planning_status: approved_to_start
 purpose: Deliver a working path from a selected Elysia context to managed processes inside a container.
 depends_on: []
@@ -9,28 +9,28 @@ stories:
     title: HTTP from a selected context
     delta: ADDED
     bcps: 8
-    status: awaiting_uat
+    status: implemented
     spec: e01s01-selected-context.md
     tasks: e01s01-tasks.yaml
   - id: e01s02
     title: gRPC control and recovery
     delta: ADDED
     bcps: 8
-    status: awaiting_uat
+    status: implemented
     spec: e01s02-control-lifecycle.md
     tasks: e01s02-tasks.yaml
   - id: e01s03
     title: Container lifecycle
     delta: ADDED
     bcps: 3
-    status: awaiting_uat
+    status: implemented
     spec: e01s03-container.md
     tasks: e01s03-tasks.yaml
   - id: e01s04
     title: WebSocket relay
     delta: ADDED
     bcps: 5
-    status: awaiting_uat
+    status: implemented
     spec: e01s04-websocket.md
     tasks: e01s04-tasks.yaml
 constraints:

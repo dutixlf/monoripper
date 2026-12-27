@@ -112,7 +112,7 @@ The desired count never drops by itself. An operation from an operator, a newly 
 
 `maxRestarts: 0` turns recovery off. Missing replicas then stay down, with `RESTART_BUDGET_EXHAUSTED` in `status`, until you change the context or restart the runtime.
 
-`status` and the logs name the [error code](errors.md#in-the-status), not the message your code threw. Log it in the context if you need it.
+`status` names only the [error code](errors.md#in-the-status). The reason, for example the message of the error your `create` threw, is in the [log](operations.md#logs) of the runtime as `recovery_failed` or `operation_failed`. For a replica on another machine it is in the log of that node agent, as `worker_start_failed`.
 
 ## Use it from code
 

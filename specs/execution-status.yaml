@@ -1,17 +1,17 @@
 schema_version: 1
-status: in_progress
+status: implemented
 development_status:
-  e01: in_progress
-  e01s01: awaiting_uat
-  e01s02: awaiting_uat
-  e01s03: awaiting_uat
-  e01s04: awaiting_uat
-  e02: in_progress
-  e02s01: awaiting_uat
-  e02s02: awaiting_uat
-  e02s03: awaiting_uat
-  e03: in_progress
-  e03s01: awaiting_uat
-  e03s02: awaiting_uat
-  e03s03: awaiting_uat
-note: All e01-e03 automated checks pass. User UAT remains pending for every story.
+  e01: implemented
+  e01s01: implemented
+  e01s02: implemented
+  e01s03: implemented
+  e01s04: implemented
+  e02: implemented
+  e02s01: implemented
+  e02s02: implemented
+  e02s03: implemented
+  e03: implemented
+  e03s01: implemented
+  e03s02: implemented
+  e03s03: implemented
+note: All e01-e03 automated checks pass. Released as 1.0.0. No user acceptance test is recorded.

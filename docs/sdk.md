@@ -1,6 +1,6 @@
 # SDK
 
-Everything here is exported from `monoripper`. The APIs are provisional and can change between prototypes.
+Everything here is exported from `monoripper`. The type declarations work with `moduleResolution` `Bundler` and `NodeNext`.
 
 ## Declarations
 
@@ -32,9 +32,9 @@ A context can also export `stop()` and `metrics()`.
 | --- | --- |
 | `requestContext(request)` | `{ traceId, requestId, deadline, caller?, claims }` |
 | `services.fetch(path, init)` | `Promise<Response>` from the context that owns `path` |
-| `requestClientAddress(request)` | The client's IP address, see [client addresses](operations.md#client-addresses-behind-a-proxy) |
+| `requestClientAddress(request)` | The client's IP address or `undefined`, see [client addresses](operations.md#client-addresses-behind-a-proxy) |
 
-`services.fetch` takes the usual `fetch` options plus `request` and `claims`. See [calls between contexts](contexts.md#calls-between-contexts).
+`services.fetch` takes the usual `fetch` options plus `request` and `claims`. It does not follow redirects and never repeats a call. See [calls between contexts](contexts.md#calls-between-contexts).
 
 ## serve
 
@@ -66,7 +66,7 @@ It takes the options of the [runtime config](configuration.md#runtime), with `ap
 
 It does not run the [import check](contexts.md#the-import-check). `monoripper.serve` is the same function.
 
-The runtime has `url`, `controlAddress`, `adminUrl`, `clusterUrl`, `status()`, `getStatus()`, `setContext()`, `setAutoscale()`, `getOperation()`, `waitOperation()` and `stop()`. `status()` lists replicas; `getStatus()` returns the full [status](control.md#status). `setContext()` and `setAutoscale()` also need `project` and `environment` here.
+The runtime has `url`, `controlAddress`, `adminUrl`, `clusterUrl`, `status()`, `getStatus()`, `setContext()`, `setAutoscale()`, `getOperation()`, `waitOperation()` and `stop()`. `status()` lists replicas; `getStatus()` returns the full [status](control.md#status). `waitOperation()` waits 30 seconds unless you pass another limit. `setContext()` and `setAutoscale()` also need `project` and `environment` here.
 
 ## connectControl
 
@@ -76,7 +76,7 @@ A client for a running controller. There is an example in [control](control.md#u
 | --- | --- |
 | `address`, `token`, `project` | required |
 | `environment` | `development` |
-| `timeoutMs` | `5000` per call |
+| `timeoutMs` | `5000` per call, retries included |
 | `tls` | none; `{ ca?, serverName? }` for a remote controller |
 
 | Method | Does |
@@ -86,21 +86,38 @@ A client for a running controller. There is an example in [control](control.md#u
 | `setAutoscale(context, policy?)` | Sets `{ min, max, targetInFlight }`, or removes the policy without one |
 | `getOperation(id)` | Reads an operation |
 | `waitOperation(id, timeoutMs?)` | Polls until it ends, 30 seconds by default. A failed operation is returned, not thrown |
-| `close()` | Closes the connection. Always call it |
+| `close()` | Lets calls in progress finish, then closes the connection. Always call it |
+
+A call that gets no answer in time makes the next one use a new connection. The client repeats a call, once, only if the server refused it without processing it.
+
+Failed calls throw an error whose `code` is the numeric [gRPC status](errors.md#from-the-control-api), for example `10` for `ABORTED`. A wait that ran out throws a `MonoripperError` with the code `DEADLINE_EXCEEDED`.
 
 ## Tools
 
 | Function | CLI equivalent |
 | --- | --- |
 | `checkApp(app, { root })` | [`check`](cli.md#check). Returns a list of problems |
-| `pack({ app, out, label? })` | [`pack`](cli.md#pack) |
-| `publishRelease({ url, token, ca? }, bytes)` | [`publish`](cli.md#publish) |
+| `pack({ app, out, label?, signal? })` | [`pack`](cli.md#pack). `signal` stops it and removes temporary files |
+| `publishRelease({ url, token, ca? }, bytes)` | [`publish`](cli.md#publish). `ca` is the PEM text, not a path |
 | `startRegistry(config)` | [`registry`](cli.md#registry) |
 | `startNode(config)` | [`node`](cli.md#node) |
 | `loadConfig(file)` | Loads a source-mode config for `serve` |
 | `loadRuntimeConfig(file)` | Loads either kind |
 
-Errors are `MonoripperError` with a `code`. See [error codes](errors.md).
+The commands `releases` and `unpublish` have no function in the SDK.
+
+Errors are `MonoripperError` with a `code`, except for [calls of a control client](#connectcontrol). See [error codes](errors.md).
+
+## Types
+
+| For | Types |
+| --- | --- |
+| App and contexts | `AppDefinition`, `ContextSpec`, `ContextDefinition`, `ContextInput`, `ResourceDefinition`, `ResourceAccess`, `Ownership`, `BunServeHandlers`, `BunServed` |
+| Calls between contexts | `RequestContext`, `Services`, `ServiceFetchInit` |
+| Configs | `RuntimeConfig`, `ReleaseRuntimeConfig`, `RuntimeSettings`, `RegistryConfig`, `NodeConfig` |
+| `serve` | `ServeOptions`, `ReleaseServeOptions`, `Runtime` |
+| Control | `ControlClient`, `ControlClientOptions`, `ControlStatus`, `WorkerStatus`, `NodeStatus`, `Operation`, `OperationStep`, `SetContextRequest`, `AutoscalePolicy` |
+| Tools | `ImportDiagnostic`, `PackResult`, `ReleaseManifest`, `RegistryEndpoint`, `Registry`, `NodeAgent` |
 
 ---
 

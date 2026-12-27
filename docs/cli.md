@@ -13,10 +13,25 @@ Run commands with `bunx monoripper <command>` in a project that has the package 
 | [`operation`](#operation) | looks up or waits for an earlier change |
 | [`pack`](#pack) | builds a release archive |
 | [`publish`](#publish) | uploads an archive to a registry |
+| [`releases`](#releases) | lists the releases in a registry |
+| [`unpublish`](#unpublish) | deletes one from a registry |
 | [`registry`](#registry) | runs a registry |
 | [`node`](#node) | runs a node agent |
 
-Commands print JSON to stdout and exit with a nonzero code on failure. Errors go to stderr, usually starting with an [error code](errors.md).
+`monoripper --help` lists the commands, `monoripper <command> --help` the options of one, and `monoripper --version` prints the version.
+
+## Output and exit codes
+
+Results are JSON on stdout. Everything else goes to stderr: errors, which usually start with an [error code](errors.md), and the ids you need for a retry.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success. Without `--wait`: the change was accepted |
+| 1 | Failure, including an operation that failed and anything the controller or registry refused |
+| 2 | Invalid command, option or configuration. Options are checked before any connection is made |
+| 3 | Accepted, but not finished: `--wait` ran out of time or lost the controller. The operation goes on, and stderr has the command that resumes waiting |
+
+`pack` stopped by a signal exits with 130 (SIGINT) or 143 (SIGTERM).
 
 ## serve
 
@@ -24,7 +39,7 @@ Commands print JSON to stdout and exit with a nonzero code on failure. Errors go
 bunx monoripper serve --config monoripper.config.ts [--host <host>] [--port <port>]
 ```
 
-Prints one `listening` line with the gateway URL, the replicas and the addresses of the optional listeners. SIGTERM and SIGINT stop it cleanly, also while it is still starting. See [configuration](configuration.md#runtime).
+Prints one `listening` line with the gateway URL, the replicas and the addresses of the optional listeners. SIGTERM and SIGINT stop it cleanly with exit code 0, also while it is still starting. See [configuration](configuration.md#runtime).
 
 ## check
 
@@ -32,7 +47,7 @@ Prints one `listening` line with the gateway URL, the replicas and the addresses
 bunx monoripper check --app monoripper.app.ts
 ```
 
-Prints `Import boundaries: PASS`, or one line per problem and exits with 1. Needs `typescript`. See [the import check](contexts.md#the-import-check).
+Prints `{"status":"PASS","diagnostics":[]}` on stdout, or `FAIL` with the list of problems, and exits with 1 on problems. A readable version goes to stderr. Needs `typescript`. See [the import check](contexts.md#the-import-check).
 
 ## Commands that talk to a controller
 
@@ -47,9 +62,10 @@ Prints `Import boundaries: PASS`, or one line per problem and exits with 1. Need
 | `--ca-file <pem>` | | Private CA of a TLS controller |
 | `--server-name <name>` | | Name to verify instead of the host |
 | `--tls` | | TLS with the system's CAs |
-| `--timeout-ms <ms>` | `30000` | How long `--wait` waits |
 
-Without a TLS flag the address must be `127.0.0.1` or `[::1]`.
+Without a TLS flag the address must be `127.0.0.1` or `[::1]`. A single call to the controller may take 5 seconds. If you leave out the TLS flags for a controller that uses TLS, you get `DEADLINE_EXCEEDED`.
+
+`scale`, `deploy` and `operation` also take `--wait`, and `--timeout-ms <ms>` for how long it waits, 30000 by default.
 
 ### status
 
@@ -63,7 +79,7 @@ bunx monoripper status --controller 127.0.0.1:50051 --project shop
 bunx monoripper scale --controller 127.0.0.1:50051 --project shop --context user --replicas 3 --wait
 ```
 
-`--replicas 0` turns the context off. `--request-id` and `--expected-revision` are for [safe retries](control.md#safe-retries).
+`--replicas` is 0 to 64, and `0` turns the context off. `--request-id` and `--expected-revision` are for [safe retries](control.md#safe-retries).
 
 ### autoscale
 
@@ -84,11 +100,10 @@ bunx monoripper deploy --controller 127.0.0.1:50051 --project shop --release rel
 | --- | --- |
 | `--release <file or digest>` | A `release.json` from `publish`, or `sha256:<hex>` |
 | `--contexts <a,b>` | Contexts to move |
-| `--replicas <count>` | New count. Without it the count stays |
-| `--request-id <id>` | Makes reruns return the first result |
-| `--wait` | Wait until the operations finish |
+| `--replicas <count>` | New count. Without it the count stays, and a context new to the environment gets 1 |
+| `--request-id <id>` | Makes reruns return the first result. Each operation gets the id `<id>:<context>` |
 
-Each context is its own operation. If one fails and another succeeds, the command exits nonzero. See [deploy](releases.md#deploy).
+The output is `{"release", "operations"}`. Each context is its own operation. If one fails and another succeeds, the command exits with 1. See [deploy](releases.md#deploy).
 
 ### operation
 
@@ -96,7 +111,7 @@ Each context is its own operation. If one fails and another succeeds, the comman
 bunx monoripper operation --controller 127.0.0.1:50051 --project shop --id <operationId> --wait
 ```
 
-Use it when a `--wait` timed out or the connection dropped. The change itself keeps going.
+Use it when a `--wait` ended with exit code 3. The change itself keeps going. Without `--wait` it prints the current state.
 
 ## Release commands
 
@@ -121,7 +136,23 @@ bunx monoripper publish release.tar.gz --registry https://registry.internal/ --o
 | `--ca-file <pem>` | | Private CA |
 | `--output <file>` | | Writes the record that `deploy` reads |
 
-Publishing the same archive twice is safe.
+Publishing the same archive twice is safe; the second time prints `"created":false`. If the stored copy was damaged, publishing repairs it.
+
+### releases
+
+```sh
+bunx monoripper releases --registry https://registry.internal/ --project shop
+```
+
+Prints digest, label, size and time of every published release, newest first. The read secret is enough: `--token-env MONORIPPER_REGISTRY_READ_TOKEN`.
+
+### unpublish
+
+```sh
+bunx monoripper unpublish --registry https://registry.internal/ --project shop --release sha256:<hex>
+```
+
+Deletes one release and needs the write secret. `--release` also takes a `release.json`. Read [Clean up](releases.md#clean-up) before you use it. `releases` and `unpublish` share `--token-env` and `--ca-file` with `publish`.
 
 ## Services
 

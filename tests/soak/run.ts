@@ -1,18 +1,20 @@
 /**
- * Opt-in soak test: `bun run test:soak [--minutes 10] [--concurrency 24] [--seed 1]`.
+ * Opt-in soak test: `bun run test:soak [--minutes 10] [--concurrency 24] [--seed 1] [--cluster]`.
  * Runs the CLI in its own process under mixed HTTP/WebSocket load while it kills workers, scales contexts and
  * kills or restarts the controller. Fails on any wrong response, on errors that no injected fault explains,
  * on lost recovery, on leaked processes, and on growth of memory, descriptors or in-flight accounting.
+ * With --cluster the runtime serves releases on itself and two node agents, and the run also deploys and kills or stops agents.
  */
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { connectControl, type ControlClient } from '../../src/index'
+import { connectControl, pack, publishRelease, startRegistry, type ControlClient, type Registry } from '../../src/index'
 import { processStart, sameProcessAlive, until } from '../helpers/control'
+import { caFile, freePort, launchCli, tls } from '../helpers/releases'
 
-const { values } = parseArgs({ options: { minutes: { type: 'string', default: '10' }, concurrency: { type: 'string', default: '24' }, seed: { type: 'string', default: '1' } } })
+const { values } = parseArgs({ options: { minutes: { type: 'string', default: '10' }, concurrency: { type: 'string', default: '24' }, seed: { type: 'string', default: '1' }, cluster: { type: 'boolean', default: false } } })
 const minutes = Number(values.minutes), concurrency = Number(values.concurrency)
 let state = Number(values.seed) >>> 0
 if (!(minutes > 0) || !Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('Invalid --minutes or --concurrency')
@@ -32,8 +34,37 @@ const fail = (message: string) => { failures.push(`${elapsed()}s ${message}`); c
 const seen = new Map<number, string | undefined>() // Every worker PID with its start time, for the orphan check.
 const logTail: string[] = []
 
+/** Registry, two versions of the app and two agents. The agents' ports are fixed, because a restarted agent must return to its address. */
+interface Agent { id: string; config: string; process: Awaited<ReturnType<typeof launchCli>> }
+let registry: Registry | undefined
+const digests: string[] = [], agents: Agent[] = []
+const launchAgent = (config: string) => launchCli(['node', '--config', config])
+async function prepareCluster(): Promise<string> {
+  const secrets = { SOAK_REGISTRY_READ: crypto.randomUUID() + crypto.randomUUID(), SOAK_REGISTRY_WRITE: crypto.randomUUID() + crypto.randomUUID(), SOAK_CLUSTER_TOKEN: crypto.randomUUID() + crypto.randomUUID() }
+  Object.assign(process.env, secrets)
+  registry = await startRegistry({ dataDir: join(dataDir, 'registry'), projects: { soak: { readTokenEnv: 'SOAK_REGISTRY_READ', writeTokenEnv: 'SOAK_REGISTRY_WRITE' } } })
+  for (const label of ['v1', 'v2']) {
+    const { file, digest } = await pack({ app: join(import.meta.dir, 'app.ts'), out: join(dataDir, `${label}.tar.gz`), label })
+    await publishRelease({ url: registry.url.href, token: secrets.SOAK_REGISTRY_WRITE }, new Uint8Array(await readFile(file)))
+    digests.push(digest)
+  }
+  const origin = { url: registry.url.href, tokenEnv: 'SOAK_REGISTRY_READ' }, port = freePort()
+  const { default: base } = await import('./config')
+  const { app: _app, ...settings } = base
+  const config = join(dataDir, 'controller.config.ts')
+  await writeFile(config, `export default ${JSON.stringify({ ...settings, release: `soak@${digests[0]}`, registry: origin, dataDir: join(dataDir, 'controller'),
+    capacity: { maxReplicas: 2 }, cluster: { port, tls: tls('server'), caFile, tokenEnv: 'SOAK_CLUSTER_TOKEN', heartbeatTimeoutMs: 3000 } })}`)
+  for (const id of ['node-a', 'node-b']) {
+    const own = freePort(), file = join(dataDir, `${id}.config.ts`)
+    await writeFile(file, `export default ${JSON.stringify({ id, project: 'soak', controller: { url: `https://127.0.0.1:${port}/`, tokenEnv: 'SOAK_CLUSTER_TOKEN', caFile },
+      listen: { port: own, tls: tls('server') }, advertise: `https://127.0.0.1:${own}/`, registry: origin, dataDir: join(dataDir, id), heartbeatMs: 250, capacity: { maxReplicas: 8 }, logging: { format: 'json' } })}`)
+    agents.push({ id, config: file, process: await launchAgent(file) })
+  }
+  return config
+}
+
 async function start(): Promise<Controller> {
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, '../../src/cli.ts'), 'serve', '--config', join(import.meta.dir, 'config.ts')], {
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, '../../src/cli.ts'), 'serve', '--config', configFile], {
     env: { ...process.env, MONORIPPER_CONTROL_TOKEN: token, SOAK_DATA_DIR: dataDir }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const listening = Promise.withResolvers<{ url: string; adminUrl: string; controlAddress: string }>()
   const read = async (stream: ReadableStream<Uint8Array>) => {
@@ -147,6 +178,7 @@ async function client() {
 }
 
 const events: Record<string, number> = {}
+const countEvent = (name: string) => { events[name] = (events[name] ?? 0) + 1 }
 const ready = async () => (await fetch(`${controller.admin}-/readyz`).catch(() => undefined))?.status === 200
 const settled = async () => { const status = await controller.control.getStatus(); return status.contexts.every(item => item.readyReplicas === item.desiredReplicas) }
 async function chaos() {
@@ -157,7 +189,7 @@ async function chaos() {
     round++
     try {
       await trackWorkers()
-      const choice = round % 12 === 0 ? 'controller' : random() < 0.3 ? 'scale' : 'worker'
+      const choice = round % 12 === 0 ? 'controller' : values.cluster && round % 5 === 0 ? 'agent' : values.cluster && round % 4 === 0 ? 'deploy' : random() < 0.3 ? 'scale' : 'worker'
       if (choice === 'controller') {
         const hard = pick(2) === 0
         events[hard ? 'controller-sigkill' : 'controller-sigterm'] = (events[hard ? 'controller-sigkill' : 'controller-sigterm'] ?? 0) + 1
@@ -168,6 +200,33 @@ async function chaos() {
           controller.control.close()
           controller = await start()
         })
+      } else if (choice === 'agent') {
+        const agent = agents[pick(agents.length)]!, hard = pick(2) === 0
+        countEvent(hard ? 'agent-sigkill' : 'agent-sigterm')
+        const { workers } = await controller.control.getStatus()
+        const replace = async () => {
+          await agent.process.stop(hard ? 'SIGKILL' : 'SIGTERM')
+          if (!hard && agent.process.child.exitCode !== 0) fail(`${agent.id} exited with ${agent.process.child.exitCode} after SIGTERM`)
+          await until(async () => !(await controller.control.getStatus()).workers.some(worker => worker.node === agent.id && worker.ready), 30_000)
+          await until(settled, 30_000)
+          agent.process = await launchAgent(agent.config)
+          await until(async () => !!(await controller.control.getStatus()).nodes?.find(node => node.id === agent.id)?.healthy, 30_000)
+        }
+        // A stopping agent leaves first and finishes its requests: only sockets and contexts without a replica elsewhere may notice.
+        const elsewhere = workers.some(worker => worker.context === 'api' && worker.ready && worker.node !== agent.id)
+        await fault(hard || !elsewhere ? '*' : 'live', replace)
+      } else if (choice === 'deploy') {
+        // Like scaling, a deployment must be invisible to HTTP clients.
+        const context = pick(2) ? 'api' : 'live'
+        countEvent('deploy')
+        const deploy = async () => {
+          const status = await controller.control.getStatus()
+          const release = digests.find(digest => digest !== status.contexts.find(item => item.name === context)!.servingRelease)!
+          const operation = await controller.control.setContext({ context, release, requestId: crypto.randomUUID(), expectedRevision: status.revision })
+          const result = await controller.control.waitOperation(operation.id, 40_000)
+          if (result.phase !== 'succeeded' || result.warning) fail(`deploy ${context}: ${JSON.stringify(result.error ?? result.warning)}`)
+        }
+        await (context === 'live' ? fault(context, deploy) : deploy())
       } else if (choice === 'scale') {
         // Scaling must be invisible to HTTP clients. Scale-down closes the sockets of withdrawn replicas with 1001 by contract.
         const context = pick(3) ? 'api' : 'live', replicas = 1 + pick(4)
@@ -185,12 +244,14 @@ async function chaos() {
         events['worker-sigkill'] = (events['worker-sigkill'] ?? 0) + 1
         // With another ready replica only requests on the killed one may fail, until its exit is noticed.
         const survives = workers.some(worker => worker.context === victim.context && worker.pid !== victim.pid)
+        // The controller learns about a remote exit from the agent's next heartbeat; until then it may still pick that replica.
+        const remote = victim.node !== undefined && victim.node !== 'local'
         await fault(victim.context, async () => {
           process.kill(victim.pid, 'SIGKILL')
           // The controller still counts the replica as ready until it notices the exit; only then does `settled` mean recovered.
           await until(async () => !(await controller.control.getStatus()).workers.some(worker => worker.pid === victim.pid && worker.ready), 30_000)
-          await until(settled, 30_000)
-        }, survives ? 100 : Infinity)
+          if (!survives) await until(settled, 30_000)
+        }, survives && !remote ? 100 : Infinity)
       }
       await until(settled, 30_000)
     } catch (error) { fail(`chaos round ${round}: ${error instanceof Error ? error.message : error} ${JSON.stringify((await controller.control.getStatus().catch(() => undefined))?.contexts)}`) }
@@ -201,8 +262,10 @@ const usage = async (pid: number) => ({ rssMb: Math.round(Number((await readFile
 const samples: { at: number; pid: number; rssMb: number; fds: number }[] = []
 async function sample() { try { samples.push({ at: elapsed(), pid: controller.child.pid, ...await usage(controller.child.pid) }) } catch { /* the controller is being replaced */ } }
 
+const configFile = values.cluster ? await prepareCluster() : join(import.meta.dir, 'config.ts')
 controller = await start()
 try {
+  await until(settled, 30_000) // With node agents the runtime may start before they connect.
   const clients = Array.from({ length: concurrency }, client)
   const faultsDone = chaos()
   const end = performance.now() + minutes * 60_000
@@ -237,6 +300,11 @@ try {
   controller.child.kill('SIGTERM')
   const code = await controller.child.exited
   if (code !== 0) fail(`final shutdown exited with ${code}: ${logTail.slice(-3).join(' | ')}`)
+  for (const agent of agents) {
+    await agent.process.stop()
+    if (agent.process.child.exitCode !== 0) fail(`${agent.id} exited with ${agent.process.child.exitCode} at the end`)
+  }
+  await registry?.stop()
   await until(() => [...seen].every(([pid, start]) => !sameProcessAlive(pid, start)), 15_000).catch(() => fail('orphan workers survived their controller'))
   await rm(dataDir, { recursive: true, force: true })
 }

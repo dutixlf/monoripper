@@ -1,7 +1,7 @@
 # Monoripper — plan and design
 
-Status: **e01 (local runtime, container, WebSockets), e02 (releases, registry, deploy/rollback) and e03 (node agents, placement, autoscaling) implemented; automated checks passed; awaiting user UAT**.
-Current run instructions and implemented API: [project README](../README.md). Other documents also describe future stages.
+Status: **e01 (local runtime, container, WebSockets), e02 (releases, registry, deploy/rollback) and e03 (node agents, placement, autoscaling) implemented and released as 1.0.0; automated checks passed. No user acceptance test is recorded**.
+Current run instructions and implemented API: the [project README](../README.md) and the `docs/` directory it links to. The documents here record the plan and its reasons, and also describe future stages.
 Purpose: record agreements and provide an implementation baseline without repeated design work.
 
 Monoripper is one npm package for selected Elysia application contexts, replica management, and code updates without container replacement.
@@ -18,7 +18,7 @@ The target audience is small projects that outgrow one process but do not yet ne
 
 Design examples are **target API / pseudocode**, not a complete list of implemented features.
 serve/check/pack/publish/deploy/registry/node, protobuf control (scale, deploy, status, operation, autoscale), persistent desired state, recovery, node agents and autoscaling work.
-Bun 1.3.13, Elysia 1.4.30, gRPC JS 1.14.6, and TypeScript 5.9.3 are verified and pinned.
+Verified: Bun 1.3.13 and 1.4.5, Elysia 1.4.30, gRPC JS 1.14.6 (tests only), and TypeScript 5.9.3.
 
 ## Confirmed decisions
 
@@ -41,7 +41,7 @@ After considering a shared runtime, the user confirmed the original process mode
 - One controller node and one public ingress. Full controller HA is deferred.
 - Routing uses explicit `owns`: a path prefix or exact path plus HTTP method.
 - One release contains the entire application build. Selected contexts update independently.
-- The first delivery supports HTTP request/response. e01s04 adds relayed WebSockets; endless HTTP streams remain outside the prototype.
+- The first delivery supported HTTP request/response. e01s04 added relayed WebSockets. Since 1.0.0 HTTP streams have no limit on their total length, only on silence.
 - The registry belongs to the same package but can run as a separate process with on-disk archives.
 - Cross-context calls use explicit HTTP through an SDK, not transparent function serialization.
 - Autoscaling and multiple nodes follow local lifecycle and verifiable updates.
@@ -53,7 +53,7 @@ Application/release descriptions, local node settings, and persistent desired st
 Explicit TS/JS config is implemented: defaults → config → explicit CLI overrides, without shared mutable configuration.
 Controller/local-policy interaction follows in later stages.
 
-Current step: user UAT of the [local](../examples/local/app.ts), [container](../examples/container/README.md), [release](../examples/releases/README.md) and [cluster](../examples/cluster/README.md) examples. Release decisions: [ADR 0002](adr/0002-release-format.md), [ADR 0003](adr/0003-cluster-trust.md).
+Next step: use in the owner's own applications and reports from others. Runnable examples: [local](../examples/local/app.ts), [container](../examples/container/README.md), [release](../examples/releases/README.md) and [cluster](../examples/cluster/README.md). Release decisions: [ADR 0002](adr/0002-release-format.md), [ADR 0003](adr/0003-cluster-trust.md).
 Container control uses authenticated engine exec per [ADR 0001](adr/0001-container-exec-control.md), not remote TLS/RBAC.
 The full external backend `src/app.ts` and a separate tags context passed real migrations/CRUD on embedded PostgreSQL 18.
 No publication or registry deployment occurred. OAuth and other domain flows are not verified.

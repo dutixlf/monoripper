@@ -1,16 +1,16 @@
 # Implementation roadmap
 
-Status: e01–e03 implemented and automated checks passed ([e02](verifications/e02-verify.yaml), [e03](verifications/e03-verify.yaml)); awaiting user UAT.
+Status: e01–e03 implemented and released as 1.0.0. Automated checks passed ([e02](verifications/e02-verify.yaml), [e03](verifications/e03-verify.yaml)); no user acceptance test is recorded.
 Purpose: deliver verifiable value through vertical slices.
 The full product includes e01–e03. Exclusion from e01 does not cancel a requirement.
 
 ## Execution rules
 
 - Base architecture agreed. The user authorized implementation.
-- Bun 1.3.13 is available through Nix. package.json, source, and e01s01 tests already exist.
+- Bun 1.3.13 is available through Nix. The test suite also passes on 1.4.5.
 - e01s01 commands passed. See [initial verification](verifications/e01s01-verify.yaml) and [PostgreSQL follow-up](verifications/embedded-postgres-verify.yaml).
 - Test commands use `test -f ... && bun test ...`. Missing files cannot produce a false PASS.
-- e01–e03 have detailed story specs and automated verification. User UAT remains pending.
+- e01–e03 have detailed story specs and automated verification. No user acceptance test is recorded.
 - Create files/packages only as needed. Do not build speculative layers without an end-to-end scenario.
 - Pin libraries and versions after verification. Do not publish npm packages or deploy without a separate request.
 
@@ -106,14 +106,14 @@ e03 gate: fake-clock tests are deterministic. Real load measurements cannot be r
 - Automatic server procurement/provisioning.
 - Database migration rollback, heap snapshots, and exactly-once jobs.
 - Arbitrary dynamic imports/native addons without release format verification.
-- Cross-replica WebSocket fan-out and HTTP streams beyond the request timeout (WebSocket relay is e01s04).
+- Cross-replica WebSocket fan-out (WebSocket relay is e01s04).
 
-## After the prototype
+## After 1.0.0
 
-Consider a later `v1.1.0` for additive capabilities after the stable `v1.0.0` baseline. Keep the existing SDK, config, CLI and wire contracts working with the new options disabled. Verify that contract with a consumer test suite before calling the release backward-compatible. Breaking contract changes are not part of `v1.1.0`.
+Consider a later `v1.1.0` for additive capabilities on the stable `v1.0.0` baseline. Keep the existing SDK, config, CLI and wire contracts working with the new options disabled. Verify that contract with a consumer test suite before calling the release backward-compatible. Breaking contract changes are not part of `v1.1.0`.
 
 ## Plan verification
 
 `python3 scripts/check-specs.py` checks document structure and local links, not future runtime behavior.
 A real parser checks YAML separately. Executable tests cover the protocols and bundler.
-Next action: user UAT of e01–e03 examples. Control supports TLS; there is still one controller and no HA.
+Control supports TLS; there is still one controller and no HA.

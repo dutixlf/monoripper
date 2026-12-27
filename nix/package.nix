@@ -30,6 +30,8 @@ let
       ../tests
       ../scripts
       ../examples
+      ../assets
+      ../docs
       ../specs
     ];
   };

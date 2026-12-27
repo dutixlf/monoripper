@@ -28,7 +28,7 @@ Results are JSON on stdout. Everything else goes to stderr: errors, which usuall
 | --- | --- |
 | 0 | Success. Without `--wait`: the change was accepted |
 | 1 | Failure, including an operation that failed and anything the controller or registry refused |
-| 2 | Invalid command, option or configuration. Options are checked before any connection is made |
+| 2 | Invalid command, option or configuration. Options, names included, are checked before any connection is made |
 | 3 | Accepted, but not finished: `--wait` ran out of time or lost the controller. The operation goes on, and stderr has the command that resumes waiting |
 
 `pack` stopped by a signal exits with 130 (SIGINT) or 143 (SIGTERM).

@@ -68,7 +68,7 @@ export default defineContext({
 })
 ```
 
-The runtime collects them from every ready replica and adds `context` and `worker` labels, where `worker` is the PID. Do not use those two labels or a `monoripper_` prefix yourself. Invalid output is dropped and counted in `monoripper_worker_scrape_errors_total`.
+The runtime collects them from every ready replica and adds `context` and `worker` labels, where `worker` is the PID. Do not use those two labels or a `monoripper_` prefix yourself. Values such as `Infinity` and blanks around the labels are accepted, as in Prometheus. Invalid output is dropped as a whole and counted in `monoripper_worker_scrape_errors_total`.
 
 Each replica reports its own numbers. Sum counters across `worker`. For a gauge that all replicas read from the same database, use `max`.
 

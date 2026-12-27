@@ -47,7 +47,7 @@ The [security review](../specs/security/REVIEW.md) has the details.
 - Elysia 1.4.30 is the only accepted version.
 - Bun 1.3.13 or newer. Tested on 1.3.13 and 1.4.5.
 
-Use Bun 1.4.4 or newer in production. On Bun 1.3 the built-in HTTP server has two weaknesses that Monoripper cannot hide. A slow client costs the gateway the unread part of a response body in memory, so a few clients that download large files slowly can fill it. And a response that is cut, for example because its replica died, closes the connection up to 4 seconds late. [Streaming](websocket.md#streaming-and-sse) and [WebSockets](websocket.md#backpressure-and-memory) have the details.
+Use Bun 1.4.4 or newer in production. On Bun 1.3 the built-in HTTP server has two weaknesses that Monoripper cannot hide. A slow client costs the gateway the unread part of a response body in memory, so slow downloads of large files can use up its memory. And a response that is cut, for example because its replica died, closes the connection up to 4 seconds late. [Streaming](websocket.md#streaming-and-sse) and [WebSockets](websocket.md#backpressure-and-memory) have the details.
 
 Plans are in the [roadmap](../specs/ROADMAP.md).
 

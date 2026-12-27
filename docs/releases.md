@@ -35,7 +35,7 @@ So upgrade Bun on the runtimes first, and on the machine that builds releases la
 bunx monoripper registry --config registry.config.ts
 ```
 
-Each project has two secrets: a write token for CI and a read token for runtimes. Uploads must match their digest and be a valid release of that project. Repeating an upload is safe, and it repairs a damaged stored copy. A full disk returns 507. Without `http.tls` the registry binds loopback only.
+Each project has two secrets: a write token for CI and a read token for runtimes. Uploads must match their digest and be a valid release of that project. Repeating an upload is safe: the bytes are checked every time, and a damaged stored copy is repaired. A full disk returns 507. Without `http.tls` the registry binds loopback only.
 
 `GET /healthz` answers without a token. Options are in the [registry config](configuration.md#registry).
 

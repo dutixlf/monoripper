@@ -63,7 +63,7 @@ bunx monoripper operation --controller 127.0.0.1:50051 --project shop --id <oper
 
 A context has one active operation at a time. A second one is refused with `BUSY`. Different contexts deploy, drain, scale and recover independently of each other.
 
-An operation that a controller crash interrupted is applied again at the next start. If the controller stops during three such replays in a row, the next start fails the operation with `REPLAY_LIMIT` and rolls it back like any other failed operation.
+An operation that a controller crash interrupted is applied again at the next start. If the controller stops during three such replays in a row, the next start fails the operation with `REPLAY_LIMIT` and rolls it back like any other failed operation. There is one exception: if a deploy had already switched and another context has since taken the routes of the previous release, the switched release stays, and the error message of the operation says so.
 
 ## Safe retries
 
@@ -84,6 +84,7 @@ This works for the last 1000 finished operations, and separately for the last 10
 State is saved when `control` or `dataDir` is set, and always in release mode. It holds desired counts, releases, policies and recent operations. PIDs and in-flight requests are not saved.
 
 - After the first start, saved counts win over `initial`. Your config file is never rewritten.
+- Before you upgrade Monoripper, stop the runtime and back up the directory. [Going back](upgrading.md#go-back-to-020) has a limit.
 - The directory must be on a local disk, one per controller. Do not use NFS. A lock stops a second controller with `STATE_LOCKED` and is released when the process dies.
 - It needs Linux with glibc.
 - Snapshots are written with fsync and an atomic rename.
@@ -97,7 +98,7 @@ If a saved context cannot start when the runtime starts, the whole start fails a
 
 If a write fails, for example because the disk is full, that change is rejected and further ones are refused with `STATE_UNAVAILABLE`. Replicas keep serving, and crashed ones are still replaced. `status` shows `"healthy":false` with the error `STATE_WRITE_FAILED`, and [`/-/readyz`](operations.md#probes) returns 503.
 
-The runtime tries the write again every 5 seconds. Once it succeeds, changes are accepted again and interrupted operations continue. No restart is needed.
+The runtime tries the write again every 5 seconds. Once it succeeds, changes are accepted again and interrupted operations continue. A deploy that had already switched is only saved, not repeated. No restart is needed.
 
 ## Recovery
 

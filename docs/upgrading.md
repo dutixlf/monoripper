@@ -6,8 +6,8 @@ This page is for moving from `0.1.0-prototype` or `0.2.0-prototype` to `1.0.0`. 
 
 1. Read [what to change](#what-to-change) and adapt your config, scripts and CI.
 2. Let running operations finish: `status` shows no context with fewer ready replicas than desired, and `operation --id <id> --wait` returns for the last one.
-3. Back up the state directory.
-4. Stop the runtime, and in a cluster all node agents.
+3. Stop the runtime, and in a cluster all node agents.
+4. Back up the state directory.
 5. Run `bun add monoripper@1.0.0` everywhere, then start the controller and the agents. In release mode the registry or the bootstrap archive must be reachable for this start.
 
 You can upgrade Bun in the same step or later. Releases built with an older Bun of the same major version keep running.
@@ -64,6 +64,7 @@ These are not marked as breaking, but you may notice them:
 - State keeps the last 1000 finished operations instead of 10,000. That limits how late you can [retry with the same request id](control.md#safe-retries).
 - Untrusted peers lose every `X-Forwarded-*` header, `X-Forwarded-Server` and `X-Forwarded-SSL` included.
 - A malformed `Host` header gets 400 `INVALID_HOST`.
+- `services.fetch` throws `INVALID_ARGUMENT` when the claims take more than 4096 bytes. Before, they were dropped.
 - A client that leaves before the response counts as status 499 in the metrics, not 502.
 
 ## State files

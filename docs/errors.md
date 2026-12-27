@@ -81,7 +81,7 @@ These appear in the `error` of a context or an operation.
 | `RESTART_BUDGET_EXHAUSTED` | It died too often. Attempts continue at long intervals; `scale` or `deploy` tries at once. With `maxRestarts: 0` nothing happens until you do. See [recovery](control.md#recovery) |
 | `CONTEXT_START_FAILED`, `STARTUP_TIMEOUT` | A new replica did not become ready |
 | `CAPACITY_EXCEEDED` | No free slot on any node |
-| `REPLAY_LIMIT` | The controller stopped every time it applied this operation, so it was [rolled back](control.md#operations) |
+| `REPLAY_LIMIT` | The controller stopped every time it applied this operation, so it was [given up](control.md#operations). The message says if the switched release was kept |
 | `STATE_WRITE_FAILED` | The operation continues when the [state disk](control.md#when-the-state-disk-fails) works again |
 | `OWNERSHIP_CONFLICT` | The release owns a path that another context serves |
 | `CONTEXT_STOP_FAILED` | Cleanup threw |
@@ -102,7 +102,7 @@ Errors inside a running replica. They go to [`onDiagnostic`](sdk.md#serve) with 
 | `UNHANDLED_APPLICATION_ERROR` | A handler threw and the client got 500 |
 | `METRICS_FAILED` | [`metrics()`](operations.md#application-metrics) threw |
 
-`services.fetch` throws `SERVICES_UNAVAILABLE` outside a running context, and `INVALID_ARGUMENT` if its first argument is not a path.
+`services.fetch` throws `SERVICES_UNAVAILABLE` outside a running context, and `INVALID_ARGUMENT` if its first argument is not a path or the [claims](contexts.md#calls-between-contexts) are too large.
 
 ## From check and pack
 

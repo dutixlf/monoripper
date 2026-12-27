@@ -172,7 +172,7 @@ export default defineContext({
 })
 ```
 
-Pass `request` and the call inherits its trace id and the time it has left. The time spent in your handler counts, and the limit covers the response headers of the call; its body may take longer. The path is routed by ownership like a public request, so an unknown path is 404 and a stopped context is 503. It works across machines.
+Pass `request` and the call inherits its trace id and the time it has left. The time spent in your handler counts, and the limit covers the response headers of the call; its body may take longer. Calls from a response stream that is still open after the deadline, and from WebSocket handlers, get the full `lifecycle.requestTimeoutMs`. The path is routed by ownership like a public request, so an unknown path is 404 and a stopped context is 503. It works across machines.
 
 A call is sent once. If it fails, nothing repeats it, so decide yourself whether a retry is safe. Outside a running context `services.fetch` throws `SERVICES_UNAVAILABLE`.
 
@@ -182,11 +182,11 @@ A call is sent once. If it fails, nothing repeats it, so decide yourself whether
 | --- | --- |
 | `traceId` | From a valid W3C `traceparent` header, otherwise new |
 | `requestId` | New for every hop |
-| `deadline` | Epoch milliseconds by which the gateway expects the response headers |
+| `deadline` | Epoch milliseconds by which the gateway expects the response headers. The same value on every read, except in WebSocket handlers, where each read starts a new limit |
 | `caller` | The calling context. Absent for public requests |
 | `claims` | What the caller passed, limited to the names in [`services.claims`](configuration.md#other-options) |
 
-No claims are allowed by default. List them in the config: `services: { claims: ['sub', 'tenant'] }`. The receiver knows which context sent a claim, not whether it is true, so claims are as good as the caller's authentication. Outside clients cannot send any `x-monoripper-*` header.
+No claims are allowed by default. List them in the config: `services: { claims: ['sub', 'tenant'] }`. All claims of a call together may take 4096 bytes as JSON, where a non-ASCII character counts as 6 bytes, or 12 outside the basic plane. More than that throws `INVALID_ARGUMENT`. A single value over 256 characters is dropped. The receiver knows which context sent a claim, not whether it is true, so claims are as good as the caller's authentication. Outside clients cannot send any `x-monoripper-*` header.
 
 ## Startup, shutdown and errors
 

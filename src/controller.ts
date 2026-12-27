@@ -303,12 +303,18 @@ export class Controller {
     this.jobs.set(context, settled)
     return result
   }
+  /** Status carries only a code. The reason, often an application error, goes to the operator's log and `onDiagnostic`. */
+  private reportFailure(event: string, context: string, error: unknown, fallback: string, fields: Record<string, unknown> = {}) {
+    const code = codeOf(error, fallback), message = (error instanceof Error ? error.message : String(error)).slice(0, 2000)
+    logEvent(this.options.logging?.format ?? 'text', 'error', { event, context, code, message, ...fields })
+    // The callback may be async; its failure must not disturb the lifecycle change.
+    void (async () => this.options.onDiagnostic?.({ context, code, message }))().catch(() => console.error('[monoripper] Diagnostic sink failed'))
+  }
   /** Queues work nobody awaits; an unexpected failure shows in the context's status. */
   private run(context: string, work: () => Promise<void>) {
     this.enqueue(context, work).catch(error => {
-      const code = codeOf(error, 'APPLY_FAILED')
-      this.errors.set(context, { code, message: 'A lifecycle change failed unexpectedly' })
-      logEvent(this.options.logging?.format ?? 'text', 'error', { event: 'lifecycle_failed', context, code })
+      this.errors.set(context, { code: codeOf(error, 'APPLY_FAILED'), message: 'A lifecycle change failed unexpectedly' })
+      this.reportFailure('lifecycle_failed', context, error, 'APPLY_FAILED')
     })
   }
 
@@ -440,6 +446,7 @@ export class Controller {
       // After the switch the new release serves, so the only failure left is storing that fact.
       if (switched || storageFailed(error) || this.closing) throw error
       const failure = { code: codeOf(error, 'APPLY_FAILED'), message: 'Context did not complete the requested lifecycle change' }
+      this.reportFailure('operation_failed', context, error, 'APPLY_FAILED', { operation: id })
       const restored = release !== undefined && release !== operation.previousRelease ? operation.previousRelease : undefined
       // After a persisted switch another context could already own the old routes. Check before committing a rollback.
       let rollback: Route | undefined
@@ -503,7 +510,9 @@ export class Controller {
     recovery.restarts++
     let cause: ControlError = { code: 'WORKER_EXITED', message: 'Worker exited; recovery scheduled' }
     try { await this.pool.fill(context, target, await this.workerSource(context, route.release)) } catch (error) {
+      if (this.closing) return
       cause = { code: codeOf(error, 'CONTEXT_START_FAILED'), message: 'Missing replicas could not start; recovery scheduled' }
+      this.reportFailure('recovery_failed', context, error, 'CONTEXT_START_FAILED')
     }
     if (this.pool.ready(context).length >= target) this.recovered(context)
     else this.scheduleRecovery(context, cause)

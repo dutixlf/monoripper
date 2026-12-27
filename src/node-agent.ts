@@ -205,6 +205,8 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
       return Response.json({ id, pid: worker.pid, generation }, { status: 201 })
     } catch (error) {
       const code = error instanceof MonoripperError ? error.code : 'CONTEXT_START_FAILED'
+      // The controller gets only the code; the reason stays on the machine where it happened.
+      if (!cancelled.aborted) report('error', 'worker_start_failed', { context, code, message: (error instanceof Error ? error.message : String(error)).slice(0, 2000) })
       return publicError(code === 'RELEASE_NOT_FOUND' || code === 'SHUTTING_DOWN' || code.startsWith('DOWNLOAD') || code.startsWith('REGISTRY') ? 503 : 500, code)
     } finally {
       starting.delete(id)

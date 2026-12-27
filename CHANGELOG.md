@@ -24,6 +24,8 @@
 - The autoscaler waits for `cooldownMs` after a failed change instead of repeating it every interval, and long `downWindowMs` values no longer overflow the stack.
 - **Breaking:** `autoscale` windows that could never collect enough samples are rejected, and programmatic `serve()` rejects `registry`/`cluster` in source mode and an app without `project`, as config files already did.
 - Status, readiness, metrics and autoscaler reads no longer copy the operation history (27 ms to 0.003 ms at 9999 operations). Rejected state files name the reason.
+- The reason why a context does not start is visible after startup: failed recoveries (`recovery_failed`), operations (`operation_failed`) and starts on node agents (`worker_start_failed`) log the error message and pass it to `onDiagnostic`. Before, only a code remained.
+- `logging.format: 'text'` prints runtime errors, such as crashed replicas and scheduled restarts, to stderr. Before, they were logged only as JSON.
 - The test suite passes on Bun 1.3.13 and 1.4.5.
 
 ### Control API

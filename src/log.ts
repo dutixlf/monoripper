@@ -21,9 +21,18 @@ export function writeLine(name: 'stdout' | 'stderr', line: string): void {
   stream.write(bytes, () => { sink.pending -= bytes.length })
 }
 
-/** Runtime events carry codes and identities only; never request data or diagnostic messages. */
+/**
+ * Runtime events carry codes and identities, never request data. Only failed starts and operations add the error's message:
+ * after startup nobody else would show why a context is down. The `text` format prints errors only.
+ */
 export function logEvent(format: LogFormat, level: 'info' | 'error', fields: Record<string, unknown>): void {
-  if (format !== 'json') return
+  if (format !== 'json') {
+    if (level !== 'error') return
+    const { event, ...rest } = fields
+    const show = (value: unknown) => typeof value === 'string' && /^[^\s"=]+$/.test(value) ? value : JSON.stringify(value)
+    writeLine('stderr', `[monoripper] ${[event, ...Object.entries(rest).map(([key, value]) => `${key}=${show(value)}`)].join(' ')}`)
+    return
+  }
   const line = JSON.stringify({ time: new Date().toISOString(), level, component: 'monoripper', ...fields })
   writeLine(level === 'error' ? 'stderr' : 'stdout', line)
 }

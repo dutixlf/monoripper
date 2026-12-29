@@ -99,12 +99,12 @@ Failed calls throw an error whose `code` is the numeric [gRPC status](errors.md#
 | `checkApp(app, { root })` | [`check`](cli.md#check). Returns a list of problems |
 | `pack({ app, out, label?, signal? })` | [`pack`](cli.md#pack). `signal` stops it and removes temporary files |
 | `publishRelease({ url, token, ca? }, bytes)` | [`publish`](cli.md#publish). `ca` is the PEM text, not a path |
+| `listReleases({ url, token, ca? }, project)` | [`releases`](cli.md#releases) |
+| `deleteRelease({ url, token, ca? }, project, digest)` | [`unpublish`](cli.md#unpublish) |
 | `startRegistry(config)` | [`registry`](cli.md#registry) |
 | `startNode(config)` | [`node`](cli.md#node) |
 | `loadConfig(file)` | Loads a source-mode config for `serve` |
 | `loadRuntimeConfig(file)` | Loads either kind |
-
-The commands `releases` and `unpublish` have no function in the SDK.
 
 Errors are `MonoripperError` with a `code`, except for [calls of a control client](#connectcontrol). See [error codes](errors.md).
 
@@ -117,7 +117,7 @@ Errors are `MonoripperError` with a `code`, except for [calls of a control clien
 | Configs | `RuntimeConfig`, `ReleaseRuntimeConfig`, `RuntimeSettings`, `RegistryConfig`, `NodeConfig` |
 | `serve` | `ServeOptions`, `ReleaseServeOptions`, `Runtime` |
 | Control | `ControlClient`, `ControlClientOptions`, `ControlStatus`, `WorkerStatus`, `NodeStatus`, `Operation`, `OperationStep`, `SetContextRequest`, `AutoscalePolicy` |
-| Tools | `ImportDiagnostic`, `PackResult`, `ReleaseManifest`, `RegistryEndpoint`, `Registry`, `NodeAgent` |
+| Tools | `ImportDiagnostic`, `PackResult`, `ReleaseManifest`, `RegistryEndpoint`, `PublishedRelease`, `Registry`, `NodeAgent` |
 
 ---
 

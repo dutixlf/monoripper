@@ -3,9 +3,9 @@ import { mkdtemp, readdir, readFile, rm, truncate, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, createServer } from 'node:net'
-import { publishRelease, startRegistry, type Registry } from '../../src/index'
+import { deleteRelease, listReleases, publishRelease, startRegistry, type Registry } from '../../src/index'
 import { createArchive, readArchive, sha256Digest } from '../../src/archive'
-import { deleteRelease, downloadRelease, listReleases } from '../../src/registry-client'
+import { downloadRelease } from '../../src/registry-client'
 import { ReleaseCache } from '../../src/release-cache'
 import { buildRelease, fixtures, relabel, token, versionedApp } from '../helpers/releases'
 

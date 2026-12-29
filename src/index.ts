@@ -11,7 +11,7 @@ export type { AutoscalePolicy, ControlStatus, NodeStatus, Operation, OperationSt
 export type { ControlClient, ControlClientOptions } from './control-client'
 export type { PackResult, ReleaseManifest } from './release'
 export type { Registry, RegistryConfig } from './registry'
-export type { RegistryEndpoint } from './registry-client'
+export type { PublishedRelease, RegistryEndpoint } from './registry-client'
 
 export async function connectControl(options: import('./control-client').ControlClientOptions) {
   const { createControlClient } = await import('./control-client')
@@ -24,6 +24,14 @@ export async function pack(options: { app: string; out: string; label?: string; 
 /** Uploads a release archive; repeating identical bytes is safe. */
 export async function publishRelease(endpoint: import('./registry-client').RegistryEndpoint, archive: Uint8Array) {
   return (await import('./registry-client')).publishRelease(endpoint, archive)
+}
+/** Published releases of a project, newest first. The read credential is enough. */
+export async function listReleases(endpoint: import('./registry-client').RegistryEndpoint, project: string) {
+  return (await import('./registry-client')).listReleases(endpoint, project)
+}
+/** Deletes one published release; needs the write credential. `deleted` is false when it was already absent. */
+export async function deleteRelease(endpoint: import('./registry-client').RegistryEndpoint, project: string, digest: string) {
+  return (await import('./registry-client')).deleteRelease(endpoint, project, digest)
 }
 export async function startRegistry(config: RegistryConfig) {
   return (await import('./registry')).startRegistry(config)

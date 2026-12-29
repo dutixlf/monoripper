@@ -16,6 +16,10 @@ Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and rele
 - A rule in `owns` can set `requestTimeoutMs`, so one slow upload or report no longer needs a longer limit for every route.
 - A request goes to the replica with the fewest unanswered requests, in turn among equals. Before, a replica with a blocked event loop got its full share, and clients queued behind it.
 
+### Releases
+
+- The SDK has `listReleases()` and `deleteRelease()`, the functions behind `monoripper releases` and `monoripper unpublish`.
+
 ## 1.0.0
 
 First stable release. The SDK, config, CLI, control protocol and release format now follow semantic versioning: a breaking change needs a new major version.

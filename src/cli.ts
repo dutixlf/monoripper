@@ -22,8 +22,8 @@ const registry: Options = { registry: text, 'token-env': text, 'ca-file': text }
 const controlUsage = `--controller <host:port> --project <name> [--environment <name>] [--token-env <name>]
   TLS controller: --ca-file <pem> [--server-name <name>], or --tls for a publicly trusted certificate`
 
-interface Command { usage: string; options: Options; positionals?: number; run(values: Values, positionals: string[]): Promise<void> }
-const commands: Record<string, Command> = {
+export interface Command { usage: string; options: Options; positionals?: number; run(values: Values, positionals: string[]): Promise<void> }
+export const commands: Record<string, Command> = {
   serve: { usage: 'serve --config <file> [--host <host>] [--port <port>]', options: { config: text, host: text, port: text }, run: serveConfig },
   check: { usage: 'check --app <manifest>', options: { app: text }, run: check },
   pack: { usage: 'pack --app <manifest> --out <release.tar.gz> [--label <label>]', options: { app: text, out: text, label: text }, run: packRelease },

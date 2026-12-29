@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MonoripperError, type AppDefinition, type Ownership, type RuntimeOptions } from './definitions'
 import { assertKeys } from './config'
-import { owns, validateApp } from './ownership'
+import { closestRule, owns, validateApp } from './ownership'
 import { publicOperation, type AutoscalePolicy, type ControlError, type ControlStatus, type OperationStep, type SetAutoscaleRequest, type SetContextRequest, type StoredOperation } from './control-types'
 import { Autoscaler, defaultAutoscale } from './autoscale'
 import { isActive, totalReplicas, type Snapshot, type StateStore, type StoredOperationView } from './state-store'
@@ -155,6 +155,11 @@ export class Controller {
   owner(method: string, path: string): string | undefined {
     for (const [context, route] of this.routing) if (owns(route.owns, method, path)) return context
     return undefined
+  }
+
+  /** The route's own limit until response headers, if its rule sets one. */
+  requestTimeout(context: string, method: string, path: string): number | undefined {
+    return closestRule(this.routing.get(context)?.owns ?? [], method, path)?.requestTimeoutMs
   }
 
   status(): ControlStatus {

@@ -23,6 +23,17 @@ export function owns(rules: Ownership[], method: string, path: string): boolean 
   return rules.some(rule => (rule.method === '*' || rule.method === method) && coversPath(rule.path, path))
 }
 
+/** The rule that describes a request best: an exact path before the longest prefix, then a named method before `*`. */
+export function closestRule(rules: Ownership[], method: string, path: string): Ownership | undefined {
+  const rank = (rule: Ownership) => (rule.path === path ? Infinity : rule.path.length)
+  let best: Ownership | undefined
+  for (const rule of rules) {
+    if ((rule.method !== '*' && rule.method !== method) || !coversPath(rule.path, path)) continue
+    if (!best || rank(rule) > rank(best) || (rank(rule) === rank(best) && best.method === '*')) best = rule
+  }
+  return best
+}
+
 export function validateApp(app: AppDefinition): void {
   if (!app || typeof app !== 'object' || typeof app.project !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(app.project)) fail('Invalid project name')
   if (!app.contexts || typeof app.contexts !== 'object' || !Object.keys(app.contexts).length) fail('No contexts declared')
@@ -40,6 +51,9 @@ export function validateApp(app: AppDefinition): void {
     }
     for (const rule of context.owns) {
       if (!rule || !methods.has(rule.method) || typeof rule.path !== 'string' || !validPath(rule.path)) fail(`Invalid ownership in ${name}`)
+      if (rule.requestTimeoutMs !== undefined && (!Number.isSafeInteger(rule.requestTimeoutMs) || rule.requestTimeoutMs < 1 || rule.requestTimeoutMs > 0x7fffffff)) {
+        fail(`Invalid requestTimeoutMs in ${name} at ${rule.path}: expected an integer from 1 to ${0x7fffffff}`)
+      }
       const staticPart = rule.path.endsWith('/*') ? rule.path.slice(0, -2) : rule.path
       if (/[*:]/.test(staticPart)) fail(`Only exact paths and trailing /* are supported: ${rule.path}`)
       for (const old of previous) {

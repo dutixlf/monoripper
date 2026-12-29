@@ -28,6 +28,20 @@ export default defineApp({
 
 Every method and path has at most one owner. A rule is an exact path or a prefix ending in `/*`. `/api/user/*` covers `/api/user` and everything below it, but not `/api/user-old`. Overlapping rules fail with `OWNERSHIP_CONFLICT`.
 
+A rule can have its own limit for the time until the response headers, in place of [`lifecycle.requestTimeoutMs`](configuration.md#lifecycle-and-recovery):
+
+```ts
+    report: {
+      entry: './contexts/report.ts',
+      owns: [
+        { method: '*', path: '/api/report/*' },
+        { method: 'POST', path: '/api/report/upload', requestTimeoutMs: 300_000 },
+      ],
+    },
+```
+
+If several rules of a context match a request, the closest one decides: an exact path before the longest prefix, then a named method before `*`. The limit belongs to the manifest, so a release carries it. Runtimes before 1.1 ignore it.
+
 HEAD and OPTIONS are not implied by GET. List them or use `*`. A WebSocket upgrade counts as `GET`.
 
 ## Bun.serve
@@ -172,7 +186,7 @@ export default defineContext({
 })
 ```
 
-Pass `request` and the call inherits its trace id and the time it has left. The time spent in your handler counts, and the limit covers the response headers of the call; its body may take longer. Calls from a response stream that is still open after the deadline, and from WebSocket handlers, get the full `lifecycle.requestTimeoutMs`. The path is routed by ownership like a public request, so an unknown path is 404 and a stopped context is 503. It works across machines.
+Pass `request` and the call inherits its trace id and the time it has left. The time spent in your handler counts, and the limit covers the response headers of the call; its body may take longer. Calls from a response stream that is still open after the deadline, and from WebSocket handlers, get the full limit of the called route. The path is routed by ownership like a public request, so an unknown path is 404 and a stopped context is 503. It works across machines.
 
 A call is sent once. If it fails, nothing repeats it, so decide yourself whether a retry is safe. Outside a running context `services.fetch` throws `SERVICES_UNAVAILABLE`.
 

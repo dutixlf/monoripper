@@ -21,7 +21,7 @@ What Monoripper 1.0.0 does not do, and what that means for you.
 ## HTTP and WebSockets
 
 - Every scale-down, deploy and stop ends the HTTP streams and WebSockets of the replicas it stops. Clients must reconnect.
-- The response headers, a slow upload included, must arrive within `lifecycle.requestTimeoutMs`. There is no separate limit per route.
+- The response headers, a slow upload included, must arrive within `lifecycle.requestTimeoutMs`, or within the limit of [the route](contexts.md#route-ownership). There is no limit for an upload alone.
 - `ws.publish()` does not cross replicas.
 - The gateway has no TLS and no authentication. [Put a proxy in front](operations.md#public-traffic).
 

@@ -55,7 +55,7 @@ async function closeGateway(server: Bun.Server<WebSocketRelay>): Promise<void> {
   server.unref()
 }
 const hostRule = /^(?:[a-z0-9._~-]*|\[[0-9a-f:.]+\])(?::\d*)?$/i
-interface Envelope { traceId: string; deadlineMs: number; caller?: string; claims?: Record<string, string>; client?: string }
+interface Envelope { traceId: string; /** What is left of the caller's time, if it set a limit. */ deadlineMs?: number; caller?: string; claims?: Record<string, string>; client?: string }
 type Bootstrap = { project: string; digest: string; archive?: Uint8Array }
 /** `<project>@sha256:<hex>`, a `release.json` written by publish, or a release archive. */
 async function bootstrapRelease(reference: string, root: string): Promise<Bootstrap> {
@@ -191,7 +191,8 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       const url = URL.parse(target.startsWith('/') ? 'http://localhost' + target : target)
       if (!url) return reject(400, 'INVALID_HOST')
       if (!validPath(url.pathname)) return reject(400, 'INVALID_PATH')
-      const owner = controller.owner(websocket ? 'GET' : request.method, url.pathname)
+      const method = websocket ? 'GET' : request.method
+      const owner = controller.owner(method, url.pathname)
       if (!owner) return reject(404, 'NOT_FOUND')
       context = owner
       if (websocket && (request.method !== 'GET' || request.headers.get('sec-websocket-version') !== '13' || !request.headers.get('sec-websocket-key'))) {
@@ -205,7 +206,8 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
       if (!isTrustedPeer(trusted, peer)) stripForwarding(headers)
       const address = envelope.client ?? clientAddress(trusted, peer, request.headers)
       if (address) headers.set('x-monoripper-client-ip', address)
-      const budget = Math.max(1, Math.min(envelope.deadlineMs, requestTimeout))
+      const limit = controller.requestTimeout(owner, method, url.pathname) ?? requestTimeout
+      const budget = Math.max(1, Math.min(envelope.deadlineMs ?? limit, limit))
       headers.set('x-monoripper-trace-id', envelope.traceId)
       headers.set('x-monoripper-request-id', crypto.randomUUID())
       headers.set('x-monoripper-deadline-ms', String(budget))
@@ -253,7 +255,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
   const servicesEnvelope = (request: Request, caller: { context: string }): Envelope => {
     const trace = request.headers.get('x-monoripper-trace-id') ?? ''
     const remaining = Number(request.headers.get('x-monoripper-deadline-ms'))
-    return { traceId: traceRule.test(trace) ? trace : newTraceId(), deadlineMs: Number.isSafeInteger(remaining) && remaining > 0 ? remaining : requestTimeout,
+    return { traceId: traceRule.test(trace) ? trace : newTraceId(), ...(Number.isSafeInteger(remaining) && remaining > 0 ? { deadlineMs: remaining } : {}),
       caller: caller.context, claims: parseClaims(request.headers.get('x-monoripper-claims'), allowedClaims) }
   }
   // Loopback listener for services.fetch from this process's workers; each worker authenticates with its own credential.
@@ -286,7 +288,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         close(ws, code, reason) { ws.data.clientClosed(code, reason) },
         drain(ws) { ws.data.clientDrained() },
       },
-      fetch: (request, gateway) => route(request, gateway.requestIP(request)?.address, { traceId: traceFrom(request.headers), deadlineMs: requestTimeout }, connection(gateway, request), gateway),
+      fetch: (request, gateway) => route(request, gateway.requestIP(request)?.address, { traceId: traceFrom(request.headers) }, connection(gateway, request), gateway),
       error() { return publicError(500, 'INTERNAL_ERROR') },
     })
     if (options.control) {

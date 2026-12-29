@@ -49,7 +49,7 @@ Set exactly one of `app` and `release`.
 | --- | --- | --- |
 | `lifecycle.startupTimeoutMs` | `15000` | Time for a replica to become ready |
 | `lifecycle.shutdownTimeoutMs` | `10000` | Time to drain and clean up before the process is killed |
-| `lifecycle.requestTimeoutMs` | `30000` | Time from the request to the response headers, a request body the handler waits for included. Then 504 |
+| `lifecycle.requestTimeoutMs` | `30000` | Time from the request to the response headers, a request body the handler waits for included. Then 504. A [route](contexts.md#route-ownership) can have its own |
 | `lifecycle.streamIdleTimeoutMs` | `300000` | Longest silence of a [response body](websocket.md#streaming-and-sse) before it is cut. `0` turns the limit off |
 | `recovery.maxRestarts` | `3` | Attempts per context before the restart budget counts as exhausted, 0 to 100. `0` turns recovery off |
 | `recovery.backoffMs` | `100` | Pause before the first attempt. It doubles with each further one |

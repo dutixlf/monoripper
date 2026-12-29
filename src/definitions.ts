@@ -1,6 +1,10 @@
 import type { AnyElysia } from 'elysia'
 
-export interface Ownership { method: string; path: string }
+export interface Ownership {
+  method: string; path: string
+  /** `lifecycle.requestTimeoutMs` for the requests of this rule. If several rules of the context match, the most specific one decides. */
+  requestTimeoutMs?: number
+}
 export interface ContextSpec {
   entry: string
   /** Optional directory boundary for the import checker. Defaults to the entry's directory, or the file if siblings share it. */

@@ -28,7 +28,7 @@ The body is `{"error":"<code>"}`. A context can send the same status codes with 
 | 503 | `CONTEXT_UNAVAILABLE` | The context has no ready replica. Look at [`status`](cli.md#status) |
 | 503 | `WEBSOCKET_LIMIT` | `http.websocket.maxConnections` is reached |
 | 503 | `SHUTTING_DOWN` | The runtime is stopping |
-| 504 | `DEADLINE_EXCEEDED` | No response headers within `lifecycle.requestTimeoutMs`. A slow upload counts too |
+| 504 | `DEADLINE_EXCEEDED` | No response headers within `lifecycle.requestTimeoutMs` or the limit of the [route](contexts.md#route-ownership). A slow upload counts too |
 
 An error after the headers has no code. The [body is cut](websocket.md#streaming-and-sse) and counted in `monoripper_http_bodies_cut_total`.
 

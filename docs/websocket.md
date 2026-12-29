@@ -104,7 +104,7 @@ The gateway pings idle clients and the relay pings the replica. A peer that says
 
 HTTP responses pass through as the replica produces them, Server-Sent Events and long downloads included. There is no limit on the total length. Two timeouts apply:
 
-- `lifecycle.requestTimeoutMs`, 30 seconds by default, runs from the request to the response headers and then answers 504. It includes a request body your handler waits for, so a client that sends slowly cannot hold a replica longer. Raise it for large uploads over slow links.
+- `lifecycle.requestTimeoutMs`, 30 seconds by default, runs from the request to the response headers and then answers 504. It includes a request body your handler waits for, so a client that sends slowly cannot hold a replica longer. For large uploads over slow links, raise it for [their route](contexts.md#route-ownership).
 - `lifecycle.streamIdleTimeoutMs`, 5 minutes by default, limits silence of the response body. The body is cut when, for that long, the replica sent no byte and the client took none. A slow client that keeps reading is not cut; one that stops reading is. `0` turns the limit off.
 
 For Server-Sent Events, send a comment line (`: ping`) more often than this limit, and more often than the idle timeout of any proxy in front.

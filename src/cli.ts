@@ -35,6 +35,8 @@ export const commands: Record<string, Command> = {
   status: { usage: `status ${controlUsage}`, options: control, run: values => remote(values, async client => print(await client.getStatus())) },
   scale: { usage: `scale --context <name> --replicas <count> [--wait [--timeout-ms <ms>]] [--request-id <id> --expected-revision <n>]\n  ${controlUsage}`,
     options: { ...control, ...wait, context: text, replicas: text, 'request-id': text, 'expected-revision': text }, run: scale },
+  restart: { usage: `restart --contexts <a,b> [--request-id <base>] [--wait [--timeout-ms <ms>]]\n  ${controlUsage}`,
+    options: { ...control, ...wait, contexts: text, 'request-id': text }, run: restart },
   deploy: { usage: `deploy --release <release.json|sha256:...> --contexts <a,b> [--replicas <count>] [--request-id <base>] [--wait [--timeout-ms <ms>]]\n  ${controlUsage}`,
     options: { ...control, ...wait, release: text, contexts: text, replicas: text, 'request-id': text }, run: deploy },
   autoscale: { usage: `autoscale --context <name> (--min <n> --max <n> --target-in-flight <n> | --disable)\n  ${controlUsage}`,
@@ -44,7 +46,7 @@ export const commands: Record<string, Command> = {
 const help = `${Object.values(commands).map(command => `monoripper ${command.usage.split('\n')[0]}`).join('\n')}
 monoripper --version
 
-status, scale, deploy, autoscale and operation also take:
+status, scale, restart, deploy, autoscale and operation also take:
   ${controlUsage}
 Results are JSON on stdout, diagnostics go to stderr. Exit codes: 0 success, 1 failure, 2 invalid command, options or configuration,
 3 accepted, but the result is not known yet (--wait timed out or lost the controller).`
@@ -135,37 +137,55 @@ async function scale(values: Values) {
     print((await finish(client, [accepted], values, resume))[0])
   })
 }
+const longestSuffix = (contexts: string[]) => `:${contexts.reduce((a, b) => a.length >= b.length ? a : b)}`
 function requestIdOf(values: Values, suffix = ''): string {
   const id = values['request-id'] === undefined ? randomUUID() : String(values['request-id'])
-  return /^[\w.:-]+$/.test(id) && id.length + suffix.length <= 128 ? id : usage('--request-id must be 1 to 128 letters, digits, or _ . : - including the :<context> suffix of a deployment')
+  return /^[\w.:-]+$/.test(id) && id.length + suffix.length <= 128 ? id : usage('--request-id must be 1 to 128 letters, digits, or _ . : - including the :<context> suffix of a deployment or restart')
+}
+
+function contextNames(values: Values) {
+  const contexts = required(values, 'contexts').split(',').map(name => name.trim()).filter(Boolean)
+  if (!contexts.length || new Set(contexts).size !== contexts.length || contexts.some(name => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name))) usage('--contexts must list different context names separated by commas')
+  return contexts
+}
+/** One operation per context; an atomic change of several is not promised. Each request uses the latest revision. */
+async function changeEach(label: 'Deploy' | 'Restart', client: ControlClient, contexts: string[], base: string, change: { release: string; replicas?: number } | { restart: true }) {
+  const accepted: Operation[] = []
+  for (const context of contexts) {
+    const requestId = `${base}:${context}`
+    try {
+      const expectedRevision = (await client.getStatus()).revision
+      console.error(`${label} requestId: ${requestId} expectedRevision: ${expectedRevision}`)
+      const operation = await client.setContext({ context, requestId, expectedRevision, ...change })
+      console.error(`${label} operation: ${operation.id} context: ${context}`)
+      accepted.push(operation)
+    } catch (error) {
+      if (!accepted.length) throw error
+      console.error(`${label} of ${context} was not accepted: ${describe(error)}`)
+      process.exitCode = 1
+    }
+  }
+  return accepted
 }
 
 async function deploy(values: Values) {
   const reference = required(values, 'release')
-  const contexts = required(values, 'contexts').split(',').map(name => name.trim()).filter(Boolean)
-  if (!contexts.length || new Set(contexts).size !== contexts.length || contexts.some(name => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name))) usage('--contexts must list different context names separated by commas')
+  const contexts = contextNames(values)
   const replicas = integer(values, 'replicas', 0, 64)
   integer(values, 'timeout-ms', 1, 0x7fffffff)
-  const base = requestIdOf(values, `:${contexts.reduce((a, b) => a.length >= b.length ? a : b)}`)
+  const base = requestIdOf(values, longestSuffix(contexts))
   const release = await releaseDigest(reference)
   await remote(values, async (client, resume) => {
-    // One operation per context; atomic group deployment is not promised. Each request uses the latest revision.
-    const accepted: Operation[] = []
-    for (const context of contexts) {
-      const requestId = `${base}:${context}`
-      try {
-        const expectedRevision = (await client.getStatus()).revision
-        console.error(`Deploy requestId: ${requestId} expectedRevision: ${expectedRevision}`)
-        const operation = await client.setContext({ context, release, requestId, expectedRevision, ...(replicas !== undefined ? { replicas } : {}) })
-        console.error(`Deploy operation: ${operation.id} context: ${context}`)
-        accepted.push(operation)
-      } catch (error) {
-        if (!accepted.length) throw error
-        console.error(`Deploy of ${context} was not accepted: ${describe(error)}`)
-        process.exitCode = 1
-      }
-    }
+    const accepted = await changeEach('Deploy', client, contexts, base, { release, ...(replicas !== undefined ? { replicas } : {}) })
     print({ release, operations: await finish(client, accepted, values, resume) })
+  })
+}
+async function restart(values: Values) {
+  const contexts = contextNames(values)
+  integer(values, 'timeout-ms', 1, 0x7fffffff)
+  const base = requestIdOf(values, longestSuffix(contexts))
+  await remote(values, async (client, resume) => {
+    print({ operations: await finish(client, await changeEach('Restart', client, contexts, base, { restart: true }), values, resume) })
   })
 }
 

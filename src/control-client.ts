@@ -48,7 +48,7 @@ export function createControlClient(options: ControlClientOptions): ControlClien
   return {
     getStatus: async () => { const status = statusOf(await call<ControlStatus>('GetStatus', scope)); if (!status.nodes) delete status.nodes; return status },
     async setContext(input) {
-      if ((input.replicas === undefined && input.release === undefined)
+      if ((input.restart !== undefined && typeof input.restart !== 'boolean') || (input.restart ? input.replicas !== undefined || input.release !== undefined : input.replicas === undefined && input.release === undefined)
         || (input.replicas !== undefined && (!Number.isSafeInteger(input.replicas) || input.replicas < 0 || input.replicas > 64))
         || (input.release !== undefined && (typeof input.release !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(input.release)))
         || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 || input.expectedRevision > 0xffffffff

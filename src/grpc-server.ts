@@ -40,7 +40,7 @@ export async function startControlServer(controller: Controller, config: NonNull
       [controlService.SetContext, handler<SetContextRequest>(input => controller.set({ project: input.project, environment: input.environment,
         requestId: input.requestId, context: input.context, expectedRevision: input.expectedRevision,
         ...(input.replicas !== undefined && input.replicas !== null ? { replicas: input.replicas } : {}),
-        ...(input.release ? { release: input.release } : {}) }))],
+        ...(input.release ? { release: input.release } : {}), ...(input.restart ? { restart: true } : {}) }))],
       [controlService.GetStatus, handler(() => controller.status())],
       [controlService.GetOperation, handler<{ project: string; environment: string; id: string }>(input => controller.operation(input.id))],
       [controlService.SetAutoscale, handler<{ project: string; environment: string; context: string; policy?: { min: number; max: number; targetInFlight: number } | null }>(input =>

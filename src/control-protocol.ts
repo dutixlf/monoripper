@@ -6,6 +6,7 @@ const SetContextRequest = message({
   1: { name: 'project', type: 'string' }, 2: { name: 'environment', type: 'string' }, 3: { name: 'requestId', type: 'string' },
   4: { name: 'expectedRevision', type: 'uint32', optional: true }, 5: { name: 'context', type: 'string' },
   6: { name: 'replicas', type: 'uint32', optional: true }, 7: { name: 'release', type: 'string', optional: true },
+  8: { name: 'restart', type: 'bool', optional: true },
 })
 const OperationRequest = message({ 1: { name: 'project', type: 'string' }, 2: { name: 'environment', type: 'string' }, 3: { name: 'id', type: 'string' } })
 const Failure = message({ 1: { name: 'code', type: 'string' }, 2: { name: 'message', type: 'string' } })

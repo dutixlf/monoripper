@@ -18,7 +18,7 @@ const policy = { min: 1, max: 64, targetInFlight: 1_000_000 }
 const samples: Record<ControlMethodName, { request: object[]; response: object[] }> = {
   SetContext: {
     request: [{ project: 'p', environment: 'e', requestId: 'r', expectedRevision: 0, context: 'api', replicas: 0, release: `sha256:${'a'.repeat(64)}` },
-      { project: 'p', environment: 'e', requestId: 'r', context: 'api' }, {}],
+      { project: 'p', environment: 'e', requestId: 'r', context: 'api' }, { context: 'api', restart: true }, { context: 'api', restart: false }, {}],
     response: [{ id: 'id', requestId: 'r', context: 'api', replicas: 3, revision: 0xffffffff, phase: 'failed', createdAt: Date.now(), updatedAt: 2 ** 53 - 1,
       error: failure0, release: 'sha256:x', step: 'draining', warning: failure0, origin: 'autoscaler' }, {}],
   },

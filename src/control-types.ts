@@ -35,6 +35,8 @@ export interface SetContextRequest {
   replicas?: number
   /** Release digest to deploy (`sha256:<hex>`). Requires a release-mode runtime. */
   release?: string
+  /** Replaces all replicas with new processes, without a gap in service. Not together with `replicas` or `release`. */
+  restart?: boolean
 }
 export interface AutoscalePolicy { min: number; max: number; targetInFlight: number }
 export interface SetAutoscaleRequest {

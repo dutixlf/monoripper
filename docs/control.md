@@ -39,6 +39,20 @@ Shrinking takes replicas out of routing, lets requests and responses finish and 
 
 While an [autoscaling policy](cluster.md#autoscaling) is active, `scale` is refused with `AUTOSCALE_ACTIVE`.
 
+## Restart a context
+
+```sh
+bunx monoripper restart --controller 127.0.0.1:50051 --project shop --contexts user --wait
+```
+
+The runtime starts a full set of new replicas, switches routing to them in one step and drains the old ones, as a [deploy](releases.md#deploy) does. Requests in progress finish on the old replicas. If a new replica does not start, the old ones keep serving and the operation fails.
+
+In [source mode](concepts.md#source-mode-and-release-mode) new replicas load the code that is on disk now, so this is how you update one context without stopping the others. The app manifest and the config are read only when the runtime starts: a new context, other `owns` rules or other settings need a restart of the runtime. In release mode the context stays on its release.
+
+Replicas that crash also come back with the code on disk. So do not leave a half-finished checkout under a running runtime.
+
+Old and new replicas run at the same time. If they do not fit into [`capacity.maxReplicas`](configuration.md#other-options), you get `CAPACITY_EXCEEDED`. A restart works while an [autoscaling policy](cluster.md#autoscaling) is active.
+
 ## Status
 
 `status` prints one JSON object:
@@ -67,7 +81,7 @@ An operation that a controller crash interrupted is applied again at the next st
 
 ## Safe retries
 
-If the connection drops after you sent a change, you do not know whether it was accepted. `scale` and `deploy` print what you need to stderr before sending:
+If the connection drops after you sent a change, you do not know whether it was accepted. `scale`, `restart` and `deploy` print what you need to stderr before sending:
 
 ```text
 Control requestId: cc50c862-60d9-4adf-b4f8-7e0979e41b19 expectedRevision: 0
@@ -75,9 +89,9 @@ Control requestId: cc50c862-60d9-4adf-b4f8-7e0979e41b19 expectedRevision: 0
 
 Repeat `scale` with the same `--request-id` and `--expected-revision`. You get the original operation back, and nothing happens twice. The same id with a different change is refused with `ALREADY_EXISTS`. If someone else changed the state in between, a new request is refused with `ABORTED: State revision changed`; read the status and decide again.
 
-For `deploy`, a fixed `--request-id` is enough. In CI use the run number.
+For `deploy` and `restart`, a fixed `--request-id` is enough. In CI use the run number.
 
-This works for the last 1000 finished operations, and separately for the last 100 of the autoscaler. After that an id counts as new. A late `scale` retry then fails because of its old revision, but a late `deploy` retry reads the current revision and deploys again. So do not retry a deploy more than 1000 operations later.
+This works for the last 1000 finished operations, and separately for the last 100 of the autoscaler. After that an id counts as new. A late `scale` retry then fails because of its old revision, but a late `deploy` or `restart` retry reads the current revision and runs again. So do not retry those more than 1000 operations later.
 
 ## Saved state
 

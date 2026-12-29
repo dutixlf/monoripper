@@ -30,6 +30,11 @@ export class Controller {
   private jobs = new Map<string, Promise<void>>()
   /** Changes already made to live workers whose final state write may need retrying. */
   private applied = new Map<string, ControlError | undefined>()
+  /**
+   * Accepted operations that replace all replicas. Not stored: a controller that lost this starts every replica anew
+   * anyway, and 1.0 refuses state files with fields it does not know.
+   */
+  private restarts = new Set<string>()
   private closing = false
   private recoveries = new Map<string, Recovery>()
   /** Contexts that never got all their replicas since startup because no node had room. */
@@ -174,7 +179,7 @@ export class Controller {
   }
 
   async set(input: SetContextRequest, origin: 'operator' | 'autoscaler' = 'operator') {
-    assertKeys(input, ['project', 'environment', 'requestId', 'expectedRevision', 'context', 'replicas', 'release'], 'SetContext')
+    assertKeys(input, ['project', 'environment', 'requestId', 'expectedRevision', 'context', 'replicas', 'release', 'restart'], 'SetContext')
     if (this.closing) throw new MonoripperError('SHUTTING_DOWN', 'Controller is shutting down')
     const state = this.store.current
     if (input.project !== state.project || input.environment !== state.environment) throw new MonoripperError('PERMISSION_DENIED', 'Wrong project or environment')
@@ -184,13 +189,15 @@ export class Controller {
       || (input.replicas !== undefined && (!Number.isSafeInteger(input.replicas) || input.replicas < 0 || input.replicas > 64))
       || typeof input.context !== 'string' || !contextRule.test(input.context)
       || (input.release !== undefined && (typeof input.release !== 'string' || !digestRule.test(input.release)))
-      || (input.release === undefined && (!known || input.replicas === undefined))) throw new MonoripperError('INVALID_ARGUMENT', 'Invalid SetContext request')
+      || (input.restart !== undefined && typeof input.restart !== 'boolean') || (input.restart && (input.replicas !== undefined || input.release !== undefined))
+      || (input.release === undefined && (!known || (input.replicas === undefined && !input.restart)))) throw new MonoripperError('INVALID_ARGUMENT', 'Invalid SetContext request')
     if (input.release !== undefined && !this.releaseMode) throw new MonoripperError('RELEASES_DISABLED', 'This runtime serves a source app; start it from a release to deploy digests')
-    // A deployment's idempotency key is its intent, so a CI retry that re-read the revision still finds the original operation.
-    const payload = input.release === undefined
+    // The idempotency key of a deployment or restart is its intent, so a CI retry that re-read the revision still finds the original operation.
+    const payload = input.restart ? [input.project, input.environment, input.context, 'restart'] : input.release === undefined
       ? [input.project, input.environment, input.context, input.replicas, input.expectedRevision, ...(origin === 'autoscaler' ? [origin] : [])]
       : [input.project, input.environment, input.context, input.replicas ?? null, input.release, origin]
     const payloadHash = createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+    let accepted: string | undefined
     const operation = await this.store.update(next => {
       if (this.closing) throw new MonoripperError('SHUTTING_DOWN', 'Controller is shutting down')
       const previous = next.operations.find(operation => operation.requestId === input.requestId)
@@ -216,8 +223,10 @@ export class Controller {
         payloadHash, revision: ++next.revision, phase: 'accepted', createdAt: Date.now(), updatedAt: Date.now(), ...(origin === 'autoscaler' ? { origin } : {}) }
       if (input.release) next.releases[input.context] = input.release
       next.operations.push(created)
+      accepted = created.id
       return created
     })
+    if (input.restart && operation.id === accepted) this.restarts.add(operation.id)
     if (operation.phase === 'accepted') this.run(operation.context, () => this.apply(operation.id))
     return publicOperation(operation)
   }
@@ -353,11 +362,12 @@ export class Controller {
   }
 
   /**
+   * Deploys `release`, or restarts the context on what it runs now (always so in source mode, where new replicas load the code on disk).
    * Prepares the complete new serving set, then switches routing and replicas in one synchronous step.
    * Until the switch, any failure or shutdown stops the new replicas and leaves the old ones serving.
    */
-  private async deploy(operation: StoredOperationView, onSwitched: () => void): Promise<ControlError | undefined> {
-    const { context } = operation, release = operation.release!
+  private async replace(operation: StoredOperationView, release: string | undefined, onSwitched: () => void): Promise<ControlError | undefined> {
+    const { context } = operation
     await this.step(operation.id, 'preparing')
     const rules = await this.ownership(context, release)
     this.assertRoutable(context, rules)
@@ -374,7 +384,7 @@ export class Controller {
       await this.pool.stopCandidates(candidates)
       throw error
     }
-    this.routing.set(context, { owns: rules, release })
+    this.routing.set(context, { owns: rules, ...(release ? { release } : {}) })
     onSwitched()
     if (process.env.MONORIPPER_FAILPOINT === 'deploy-after-switch') process.kill(process.pid, 'SIGKILL') // Test hook: crash before persisting the switch.
     let unsaved: unknown
@@ -430,8 +440,9 @@ export class Controller {
       if (!this.applied.has(id)) {
         const route = this.routing.get(context)
         if (release !== undefined && (route?.release !== release || this.pool.ready(context).some(worker => worker.release !== release))) {
-          warning = await this.deploy(operation, () => { switched = true })
-        } else await this.pool.scale(context, operation.replicas, await this.workerSource(context, route?.release))
+          warning = await this.replace(operation, release, () => { switched = true })
+        } else if (this.restarts.has(id)) warning = await this.replace(operation, route?.release, () => { switched = true })
+        else await this.pool.scale(context, operation.replicas, await this.workerSource(context, route?.release))
         if (this.closing && !switched) return // Keep pending desired state for replay, rather than cancelling an accepted mutation.
         this.applied.set(id, warning)
       }
@@ -440,7 +451,7 @@ export class Controller {
         if (warning) op.warning = warning
         if (op.release) { this.saveSwitches(next); next.lastGood[context] = op.release }
       })
-      this.applied.delete(id)
+      this.applied.delete(id); this.restarts.delete(id)
       if (this.pool.ready(context).length >= operation.replicas) this.recovered(context)
     } catch (error) {
       // After the switch the new release serves, so the only failure left is storing that fact.
@@ -470,6 +481,7 @@ export class Controller {
           next.revision++
         } else if (op.replicas > op.previousReplicas) { next.desired[context] = op.previousReplicas; next.revision++ }
       })
+      this.restarts.delete(id)
       this.errors.set(context, failure)
       if (operation.origin === 'autoscaler') this.autoscaler.failed(context)
       if (rollback) this.routing.set(context, rollback)

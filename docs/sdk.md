@@ -82,7 +82,7 @@ A client for a running controller. There is an example in [control](control.md#u
 | Method | Does |
 | --- | --- |
 | `getStatus()` | Reads the status |
-| `setContext({ context, replicas?, release?, requestId, expectedRevision })` | Scales or deploys. Give `replicas`, `release` or both |
+| `setContext({ context, replicas?, release?, restart?, requestId, expectedRevision })` | Scales, deploys or [restarts](control.md#restart-a-context). Give `replicas`, `release` or both, or only `restart: true` |
 | `setAutoscale(context, policy?)` | Sets `{ min, max, targetInFlight }`, or removes the policy without one |
 | `getOperation(id)` | Reads an operation |
 | `waitOperation(id, timeoutMs?)` | Polls until it ends, 30 seconds by default. A failed operation is returned, not thrown |

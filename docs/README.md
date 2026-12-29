@@ -36,6 +36,7 @@ These pages describe `1.0.0`. If you run a 0.x version, read [Upgrade from 0.x](
 | call one context from another | [Calls between contexts](contexts.md#calls-between-contexts) |
 | get the real client IP behind a proxy | [Client addresses](operations.md#client-addresses-behind-a-proxy) |
 | change the replica count without a restart | [Scaling](control.md#scale-a-context) |
+| update the code of one context in source mode | [Restart a context](control.md#restart-a-context) |
 | retry a CI deploy safely | [Safe retries](control.md#safe-retries) |
 | ship one context and leave the rest alone | [Deploy](releases.md#deploy) |
 | undo a deploy | [Roll back](releases.md#roll-back) |

@@ -16,6 +16,8 @@ message SetContextRequest {
   string context = 5;
   optional uint32 replicas = 6;
   optional string release = 7;
+  // Since 1.1: start new replicas, switch to them and drain the old ones. Not together with replicas or release.
+  optional bool restart = 8;
 }
 message OperationRequest { string project = 1; string environment = 2; string id = 3; }
 message Failure { string code = 1; string message = 2; }

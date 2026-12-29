@@ -51,7 +51,7 @@ Prints `{"status":"PASS","diagnostics":[]}` on stdout, or `FAIL` with the list o
 
 ## Commands that talk to a controller
 
-`status`, `scale`, `autoscale`, `deploy` and `operation` share these flags:
+`status`, `scale`, `restart`, `autoscale`, `deploy` and `operation` share these flags:
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Prints `{"status":"PASS","diagnostics":[]}` on stdout, or `FAIL` with the list o
 
 Without a TLS flag the address must be `127.0.0.1` or `[::1]`. A single call to the controller may take 5 seconds. If you leave out the TLS flags for a controller that uses TLS, you get `DEADLINE_EXCEEDED`.
 
-`scale`, `deploy` and `operation` also take `--wait`, and `--timeout-ms <ms>` for how long it waits, 30000 by default.
+`scale`, `restart`, `deploy` and `operation` also take `--wait`, and `--timeout-ms <ms>` for how long it waits, 30000 by default.
 
 ### status
 
@@ -80,6 +80,19 @@ bunx monoripper scale --controller 127.0.0.1:50051 --project shop --context user
 ```
 
 `--replicas` is 0 to 64, and `0` turns the context off. `--request-id` and `--expected-revision` are for [safe retries](control.md#safe-retries).
+
+### restart
+
+```sh
+bunx monoripper restart --controller 127.0.0.1:50051 --project shop --contexts user,billing --wait
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--contexts <a,b>` | Contexts to restart |
+| `--request-id <id>` | Makes reruns return the first result. Each operation gets the id `<id>:<context>` |
+
+New since 1.1. The output is `{"operations"}`, one operation per context. A 1.0 controller refuses it with `INVALID_ARGUMENT`. See [restart](control.md#restart-a-context).
 
 ### autoscale
 

@@ -1,7 +1,7 @@
 /**
  * Opt-in soak test: `bun run test:soak [--minutes 10] [--concurrency 24] [--seed 1] [--cluster]`.
- * Runs the CLI in its own process under mixed HTTP/WebSocket load while it kills workers, scales contexts and
- * kills or restarts the controller. Fails on any wrong response, on errors that no injected fault explains,
+ * Runs the CLI in its own process under mixed HTTP/WebSocket load while it kills and freezes workers, scales and restarts
+ * contexts, and kills or restarts the controller. Fails on any wrong response, on errors that no injected fault explains,
  * on lost recovery, on leaked processes, and on growth of memory, descriptors or in-flight accounting.
  * With --cluster the runtime serves releases on itself and two node agents, and the run also deploys and kills or stops agents.
  */
@@ -190,7 +190,7 @@ async function chaos() {
     round++
     try {
       await trackWorkers()
-      const choice = round % 12 === 0 ? 'controller' : values.cluster && round % 5 === 0 ? 'agent' : values.cluster && round % 4 === 0 ? 'deploy' : random() < 0.3 ? 'scale' : 'worker'
+      const choice = round % 12 === 0 ? 'controller' : round % 7 === 0 ? 'restart' : round % 6 === 1 ? 'hang' : values.cluster && round % 5 === 0 ? 'agent' : values.cluster && round % 4 === 0 ? 'deploy' : random() < 0.3 ? 'scale' : 'worker'
       lastEvent = `${choice} at ${elapsed()}s`
       if (choice === 'controller') {
         const hard = pick(2) === 0
@@ -231,6 +231,30 @@ async function chaos() {
           if (result.phase !== 'succeeded' || result.warning) fail(`deploy ${context}: ${JSON.stringify(result.error ?? result.warning)}`)
         }
         await (context === 'live' ? fault(context, deploy) : deploy())
+      } else if (choice === 'restart') {
+        // Invisible to HTTP clients as well, and afterwards none of the old processes serves.
+        const status = await controller.control.getStatus()
+        const context = status.contexts[pick(status.contexts.length)]!.name
+        countEvent('restart')
+        const restart = async () => {
+          const operation = await controller.control.setContext({ context, restart: true, requestId: crypto.randomUUID(), expectedRevision: status.revision })
+          const result = await controller.control.waitOperation(operation.id, 40_000)
+          if (result.phase !== 'succeeded' || result.warning) fail(`restart ${context}: ${JSON.stringify(result.error ?? result.warning)}`)
+          const old = new Set(status.workers.filter(worker => worker.context === context).map(worker => worker.pid))
+          if ((await controller.control.getStatus()).workers.some(worker => old.has(worker.pid))) fail(`restart ${context} kept an old replica`)
+        }
+        await (context === 'live' ? fault(context, restart) : restart())
+      } else if (choice === 'hang') {
+        // A stopped process answers nothing, like one with a blocked event loop. recovery.unresponsiveMs has to replace it.
+        const workers = (await controller.control.getStatus()).workers.filter(worker => worker.ready)
+        const victim = workers[pick(workers.length)]
+        if (!victim) { fail('no ready workers'); continue }
+        countEvent('hang')
+        await fault(victim.context, async () => {
+          process.kill(victim.pid, 'SIGSTOP')
+          await until(async () => !(await controller.control.getStatus()).workers.some(worker => worker.pid === victim.pid && worker.ready), 10_000)
+          await until(settled, 30_000)
+        })
       } else if (choice === 'scale') {
         // Scaling must be invisible to HTTP clients. Scale-down closes the sockets of withdrawn replicas with 1001 by contract.
         const context = pick(3) ? 'api' : 'live', replicas = 1 + pick(4)

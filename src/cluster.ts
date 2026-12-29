@@ -177,7 +177,7 @@ export class Cluster {
     const worker: ManagedWorker = {
       context, pid: result.pid!, port: address.port, token: '', release, node: nodeId, id, servicesToken: '',
       endpoint: { ...address, tls: { ca: this.ca, rejectUnauthorized: true }, headers: { 'x-monoripper-cluster-token': this.token, 'x-monoripper-worker': id } },
-      exited: false, draining: false, published: false, inFlight: 0, waiting: 0, sockets: new Set(), streams: new Set(),
+      exited: false, draining: false, published: false, inFlight: 0, waiting: 0, failed: 0, sockets: new Set(), streams: new Set(),
       stop: async timeoutMs => {
         if (lost) return
         // A node that left or missed heartbeats cannot confirm a stop; reconciliation stops the process when it returns.

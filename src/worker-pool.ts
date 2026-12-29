@@ -16,8 +16,7 @@ export class FirstFailure {
   rethrow() { if (this.failure) throw this.failure.error }
 }
 
-/** How long a failed request counts as unanswered when the next replica is picked. */
-const failureWeightMs = 1000
+const failureMemoryMs = 1000
 
 /** Hands out a fixed number of slots, first come, first served. */
 class Slots {
@@ -41,29 +40,31 @@ export class WorkerPool {
   constructor(private options: RuntimeOptions, private onUnexpectedExit: (context: string) => void, readonly maxReplicas = 64, private cluster?: Cluster) {}
   ready(context: string) { return this.workers.filter(worker => worker.context === context && worker.published && !worker.exited && !worker.draining) }
   /**
-   * The replica for the next request: the one with the fewest unanswered requests, in turn among equals. A replica whose
-   * event loop is blocked answers nothing, so it gets no more than the others have waiting. Open bodies do not count:
-   * a new replica would otherwise get every request until it held as many streams as the old ones.
+   * The replica for the next request: the next in turn if it has no unanswered request, otherwise the one with the fewest.
+   * A replica whose event loop is blocked answers nothing, so it gets no more than the others have waiting. Open bodies do
+   * not count: a new replica would otherwise get every request until it held as many streams as the old ones.
+   * Recent failures count in that search only: a replica that fails at once is always idle and would attract the traffic
+   * of the busy ones, but a single error must not take its own turn away.
    */
   pick(context: string): ManagedWorker | undefined {
     const ready = this.ready(context)
     if (!ready.length) return undefined
-    const start = this.turns.get(context) ?? 0
-    let chosen = start % ready.length
-    for (let step = 1; step < ready.length && ready[chosen]!.waiting > 0; step++) {
+    const start = (this.turns.get(context) ?? 0) % ready.length
+    const load = (index: number) => ready[index]!.waiting + ready[index]!.failed
+    let chosen = start
+    if (ready[start]!.waiting > 0) for (let step = 1; step < ready.length; step++) {
       const index = (start + step) % ready.length
-      if (ready[index]!.waiting < ready[chosen]!.waiting) chosen = index
+      if (load(index) < load(chosen)) chosen = index
     }
     this.turns.set(context, chosen + 1)
     return ready[chosen]
   }
-  /**
-   * Ends one unit of `waiting`. A server error keeps it for a while: a replica that fails at once would otherwise always
-   * have the fewest unanswered requests and get most of the traffic, for example until a remote crash is noticed.
-   */
+  /** Ends one unit of `waiting`. */
   answered(worker: ManagedWorker, status: number) {
-    if (status < 500) worker.waiting--
-    else setTimeout(() => { worker.waiting-- }, failureWeightMs).unref()
+    worker.waiting--
+    if (status < 500) return
+    worker.failed++
+    setTimeout(() => { worker.failed-- }, failureMemoryMs).unref()
   }
   targets() { return this.workers.filter(worker => worker.published && !worker.exited && !worker.draining).map(({ context, pid, endpoint }) => ({ context, pid, endpoint })) }
   inFlight(context: string) { return this.workers.reduce((sum, worker) => sum + (worker.context === context ? worker.inFlight : 0), 0) }

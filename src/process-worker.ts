@@ -22,8 +22,10 @@ export interface ManagedWorker {
   /** Credential the worker presents with `services.fetch`. */
   servicesToken: string
   exited: boolean; draining: boolean; published: boolean; inFlight: number
-  /** Requests and WebSocket handshakes the replica has not answered yet, and recent failures, see WorkerPool.answered(). Open response bodies do not count. */
+  /** Requests and WebSocket handshakes the replica has not answered yet; open response bodies do not count. */
   waiting: number
+  /** Server errors of the last second, see WorkerPool.pick(). */
+  failed: number
   /** Relayed WebSockets; drain asks each to close with 1001 and waits until the set is empty. */
   sockets: Set<{ goAway(): void; replicaExited(): void }>
   /** Response bodies still being relayed; drain ends those that outlast its grace period. */
@@ -89,7 +91,7 @@ export async function startWorker(context: string, source: WorkerSource, options
     }
   }
   const worker: ManagedWorker = { context, pid: child.pid, port: 0, token, ...(source.release ? { release: source.release } : {}),
-    node: 'local', id: randomBytes(16).toString('hex'), endpoint: { hostname: '127.0.0.1', port: 0, headers: { 'x-monoripper-token': token } }, servicesToken, exited: false, draining: false, published: false, inFlight: 0, waiting: 0, sockets: new Set(), streams: new Set(),
+    node: 'local', id: randomBytes(16).toString('hex'), endpoint: { hostname: '127.0.0.1', port: 0, headers: { 'x-monoripper-token': token } }, servicesToken, exited: false, draining: false, published: false, inFlight: 0, waiting: 0, failed: 0, sockets: new Set(), streams: new Set(),
     stop, async kill() { if (!worker.exited) child.kill('SIGKILL'); await exit } }
   let watchdog: ReturnType<typeof setInterval> | undefined
   const exit = child.exited.then(code => {

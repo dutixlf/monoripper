@@ -25,7 +25,7 @@ A **context** is a piece of your app with an entry file and a list of paths it o
 
 A **replica** is one Bun process running one context. It listens on loopback and accepts only requests with the internal credential. Replicas share nothing in memory.
 
-The **gateway** is the public HTTP port. It matches the method and path to a context and passes the request to the ready replica with the fewest unanswered requests, in turn among equals. So a replica that is busy or hangs does not hold up the requests the others can take. A 5xx answer counts as unanswered for another second, or a replica that fails at once would look idle and attract the traffic.
+The **gateway** is the public HTTP port. It matches the method and path to a context and passes the request to the ready replica with the fewest unanswered requests, in turn among equals. So a replica that is busy or hangs does not hold up the requests the others can take. A replica that fails at once does not attract the requests of the busy ones: recent 5xx answers count against it.
 
 The **controller** keeps the desired replica count and release of every context, starts and stops replicas, and takes commands through the [control API](control.md). The gateway and the controller are the same process, and there is exactly one.
 

@@ -37,7 +37,7 @@ export async function harness(options: {
       if (signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
       const die = () => { if (!worker.exited) { worker.exited = true; onExit(worker) } }
       const worker: FakeWorker = { context, pid: ++pid, port: 1, token: '', node: 'local', id: String(pid), servicesToken: '', ...(source.release ? { release: source.release } : {}),
-        endpoint: { hostname: '127.0.0.1', port: 1, headers: {} }, exited: false, draining: false, published: false, inFlight: 0, waiting: 0, sockets: new Set(), streams: new Set(),
+        endpoint: { hostname: '127.0.0.1', port: 1, headers: {} }, exited: false, draining: false, published: false, inFlight: 0, waiting: 0, failed: 0, sockets: new Set(), streams: new Set(),
         stop: async () => die(), kill: async () => die(), die }
       started.push(worker)
       return internals.register(worker)

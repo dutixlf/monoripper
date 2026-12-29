@@ -15,7 +15,7 @@ Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and rele
 
 - A rule in `owns` can set `requestTimeoutMs`, so one slow upload or report no longer needs a longer limit for every route.
 - A request goes to the replica with the fewest unanswered requests, in turn among equals. Before, a replica with a blocked event loop got its full share, and clients queued behind it.
-  A 5xx answer counts as unanswered for another second, so a replica that fails at once does not attract requests.
+  Recent 5xx answers count against a replica, so one that fails at once does not attract the requests of the busy ones.
 
 ### Releases
 

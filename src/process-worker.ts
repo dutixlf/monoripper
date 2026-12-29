@@ -44,6 +44,8 @@ export async function startWorker(context: string, source: WorkerSource, options
   const startupTimeout = options.lifecycle?.startupTimeoutMs ?? 15_000
   const shutdownTimeout = options.lifecycle?.shutdownTimeoutMs ?? 10_000
   let failMessage: string | undefined
+  /** When the ping the replica has not answered yet was sent. */
+  let askedAt: number | undefined
   let readyResolve!: (port: number) => void, readyReject!: (error: Error) => void
   const ready = new Promise<number>((resolve, reject) => { readyResolve = resolve; readyReject = reject })
   const script = fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url))
@@ -59,6 +61,7 @@ export async function startWorker(context: string, source: WorkerSource, options
     cwd: source.cwd, env, stdout: output, stderr: output,
     ipc(message) {
       if (!message || typeof message !== 'object') return
+      if (message.type === 'pong') { askedAt = undefined; return }
       if (message.type === 'diagnostic' && typeof message.code === 'string' && typeof message.message === 'string') {
         // The callback may be async; its rejection must not take the gateway down.
         const { code, message: text } = message
@@ -88,14 +91,39 @@ export async function startWorker(context: string, source: WorkerSource, options
   const worker: ManagedWorker = { context, pid: child.pid, port: 0, token, ...(source.release ? { release: source.release } : {}),
     node: 'local', id: randomBytes(16).toString('hex'), endpoint: { hostname: '127.0.0.1', port: 0, headers: { 'x-monoripper-token': token } }, servicesToken, exited: false, draining: false, published: false, inFlight: 0, waiting: 0, sockets: new Set(), streams: new Set(),
     stop, async kill() { if (!worker.exited) child.kill('SIGKILL'); await exit } }
+  let watchdog: ReturnType<typeof setInterval> | undefined
   const exit = child.exited.then(code => {
     worker.exited = true
+    clearInterval(watchdog)
     for (const socket of worker.sockets) socket.replicaExited()
     logEvent(format, worker.published && !worker.draining ? 'error' : 'info', { event: 'worker_exited', context, worker: child.pid, exitCode: code })
     readyReject(new MonoripperError('CONTEXT_START_FAILED', `${context} exited (${code})${failMessage ? ': ' + failMessage : ''}`))
     onExit(worker)
     return code
   })
+  /**
+   * Kills the replica once its event loop has left a ping unanswered for `limit`; its exit then starts the normal recovery.
+   * Counting from the ping, not from the last answer, spares every block shorter than the limit. A drain has its own limit.
+   */
+  function watch(limit: number) {
+    const every = Math.floor(limit / 4)
+    let checkedAt = performance.now()
+    watchdog = setInterval(() => {
+      const now = performance.now()
+      if (worker.draining) { clearInterval(watchdog); return }
+      // This process did not run itself, so an answer may be waiting unread.
+      if (askedAt !== undefined && now - checkedAt > every * 2) askedAt = now
+      checkedAt = now
+      if (askedAt === undefined) {
+        askedAt = now
+        try { child.send({ type: 'ping' }) } catch { /* it is exiting */ }
+      } else if (now - askedAt >= limit) {
+        clearInterval(watchdog)
+        logEvent(format, 'error', { event: 'worker_unresponsive', context, worker: child.pid, silentMs: Math.round(now - askedAt) })
+        child.kill('SIGKILL')
+      }
+    }, every)
+  }
   let stopPromise: Promise<void> | undefined
   function stop(timeoutMs = shutdownTimeout): Promise<void> {
     if (stopPromise) return stopPromise
@@ -128,6 +156,7 @@ export async function startWorker(context: string, source: WorkerSource, options
     })
     if (response.status !== 204 || worker.exited) throw new MonoripperError('CONTEXT_START_FAILED', `${context} failed readiness probe`)
     logEvent(format, 'info', { event: 'worker_ready', context, worker: child.pid })
+    if (options.recovery?.unresponsiveMs) watch(options.recovery.unresponsiveMs)
     return worker
   } catch (error) {
     try { await stop() } catch (cleanupError) {

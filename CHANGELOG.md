@@ -4,6 +4,10 @@
 
 Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and releases keep working unchanged. New options are off by default.
 
+### Control plane
+
+- `recovery.unresponsiveMs` kills and replaces a replica whose event loop stays blocked for that long. Before, a replica in an endless loop stayed until someone killed it. Off by default.
+
 ### Gateway
 
 - A request goes to the replica with the fewest unanswered requests, in turn among equals. Before, a replica with a blocked event loop got its full share, and clients queued behind it.

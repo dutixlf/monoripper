@@ -110,8 +110,9 @@ export interface RuntimeSettings {
    * Replacement of crashed replicas, per context. Delays double from `backoffMs` (100) up to `maxBackoffMs` (30000). After `maxRestarts` (3)
    * attempts status reports RESTART_BUDGET_EXHAUSTED and attempts continue every `maxBackoffMs`. All replicas ready for `resetAfterMs` (60000)
    * without an exit reset the count. `maxRestarts: 0` disables automatic recovery.
+   * A replica whose event loop answers nothing for `unresponsiveMs` is killed and replaced like a crashed one. Default 0: off.
    */
-  recovery?: { maxRestarts?: number; backoffMs?: number; maxBackoffMs?: number; resetAfterMs?: number }
+  recovery?: { maxRestarts?: number; backoffMs?: number; maxBackoffMs?: number; resetAfterMs?: number; unresponsiveMs?: number }
   environment?: string
   dataDir?: string
   /** Without `tls`, control binds loopback only. With it, any host is allowed and clients must verify the certificate. */

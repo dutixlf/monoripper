@@ -112,6 +112,20 @@ The desired count never drops by itself. An operation from an operator, a newly 
 
 `maxRestarts: 0` turns recovery off. Missing replicas then stay down, with `RESTART_BUDGET_EXHAUSTED` in `status`, until you change the context or restart the runtime.
 
+### Hung replicas
+
+A replica stuck in an endless loop does not exit, so by default nothing replaces it. New requests go to the other replicas while it leaves one unanswered, but it stays. Set a limit to have it replaced:
+
+```ts
+  recovery: { unresponsiveMs: 60_000 },
+```
+
+The runtime then pings the event loop of every replica and kills one that leaves a ping unanswered for that long. Its unanswered requests get 502, and recovery starts a new replica as after any crash. The log has a `worker_unresponsive` event.
+
+Only a blocked event loop counts. A handler that waits for a database does not block it. Synchronous work does, so choose a limit well above your longest computation. In a cluster each node agent watches its own replicas, which needs agents of version 1.1 or newer.
+
+### Reasons
+
 `status` names only the [error code](errors.md#in-the-status). The reason, for example the message of the error your `create` threw, is in the [log](operations.md#logs) of the runtime as `recovery_failed` or `operation_failed`. For a replica on another machine it is in the log of that node agent, as `worker_start_failed`.
 
 ## Use it from code

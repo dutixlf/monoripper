@@ -24,12 +24,17 @@ export function validateRuntimeConfig(config: Settings): void {
   if (config.environment !== undefined && (typeof config.environment !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(config.environment))) throw new MonoripperError('INVALID_CONFIG', 'Invalid environment')
   if (config.dataDir !== undefined && (typeof config.dataDir !== 'string' || !config.dataDir)) throw new MonoripperError('INVALID_CONFIG', 'Invalid dataDir')
   if (config.recovery !== undefined) {
-    assertKeys(config.recovery, ['maxRestarts', 'backoffMs', 'maxBackoffMs', 'resetAfterMs'], 'recovery')
+    assertKeys(config.recovery, ['maxRestarts', 'backoffMs', 'maxBackoffMs', 'resetAfterMs', 'unresponsiveMs'], 'recovery')
     positive(config.recovery.maxRestarts, 'recovery.maxRestarts', true)
     positive(config.recovery.backoffMs, 'recovery.backoffMs')
     positive(config.recovery.maxBackoffMs, 'recovery.maxBackoffMs')
     positive(config.recovery.resetAfterMs, 'recovery.resetAfterMs')
     if (config.recovery.maxBackoffMs !== undefined && config.recovery.maxBackoffMs < (config.recovery.backoffMs ?? 100)) throw new MonoripperError('INVALID_CONFIG', 'recovery.maxBackoffMs must be at least backoffMs')
+    positive(config.recovery.unresponsiveMs, 'recovery.unresponsiveMs', true)
+    if (config.recovery.unresponsiveMs) {
+      if (config.recovery.unresponsiveMs < 1000) throw new MonoripperError('INVALID_CONFIG', 'recovery.unresponsiveMs must be 0 or at least 1000')
+      if (config.recovery.maxRestarts === 0) throw new MonoripperError('INVALID_CONFIG', 'recovery.unresponsiveMs needs recovery: with maxRestarts 0 nothing would replace the replica')
+    }
     if ((config.recovery.maxRestarts ?? 0) > 100) throw new MonoripperError('INVALID_CONFIG', 'recovery.maxRestarts exceeds 100')
   }
   if (config.app !== undefined && (config.registry || config.cluster)) throw new MonoripperError('INVALID_CONFIG', 'registry and cluster apply to release mode only')

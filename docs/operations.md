@@ -81,6 +81,7 @@ The runtime's own events have `component: "monoripper"`:
 | `event` | Meaning |
 | --- | --- |
 | `worker_ready`, `worker_exited` | A replica started or ended, the latter with `exitCode` |
+| `worker_unresponsive` | A replica was killed because its event loop was blocked for `silentMs`, see [hung replicas](control.md#hung-replicas) |
 | `recovery_scheduled` | A replica is missing. Has `code`, `restarts`, `exhausted` and `delayMs` |
 | `recovery_failed`, `operation_failed` | A replacement, or an operation such as a scale or deploy, failed. Has `code` and `message` |
 | `lifecycle_failed` | A lifecycle change failed unexpectedly. Has `code` and `message` |

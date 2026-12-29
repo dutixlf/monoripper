@@ -46,6 +46,7 @@ export class WorkerPool {
     const limits = websocketLimits(this.options)
     return { startupTimeoutMs: this.options.lifecycle?.startupTimeoutMs ?? 15_000, shutdownTimeoutMs: this.options.lifecycle?.shutdownTimeoutMs ?? 10_000,
       maxRequestBodyBytes: this.options.http?.maxRequestBodyBytes ?? 16 * 1024 * 1024,
+      ...(this.options.recovery?.unresponsiveMs ? { unresponsiveMs: this.options.recovery.unresponsiveMs } : {}),
       websocket: { maxMessageBytes: limits.maxMessageBytes, idleTimeoutSeconds: limits.idleTimeoutSeconds, maxBufferedBytes: limits.maxBufferedBytes } }
   }
   /**

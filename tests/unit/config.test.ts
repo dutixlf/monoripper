@@ -58,3 +58,11 @@ test('streamIdleTimeoutMs accepts 0, the other lifecycle limits do not', () => {
     expect(() => validateRuntimeConfig({ initial: {}, lifecycle })).toThrow('Invalid lifecycle')
   }
 })
+
+test('recovery.unresponsiveMs is off or at least a second, and needs recovery', () => {
+  for (const unresponsiveMs of [0, 1000, 60_000]) validateRuntimeConfig({ initial: {}, recovery: { unresponsiveMs } })
+  validateRuntimeConfig({ initial: {}, recovery: { unresponsiveMs: 0, maxRestarts: 0 } })
+  for (const recovery of [{ unresponsiveMs: 999 }, { unresponsiveMs: -1 }, { unresponsiveMs: 1000.5 }, { unresponsiveMs: 1000, maxRestarts: 0 }]) {
+    expect(() => validateRuntimeConfig({ initial: {}, recovery })).toThrow('unresponsiveMs')
+  }
+})

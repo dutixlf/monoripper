@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll } from 'bun:test'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { monoripper, publishRelease, startRegistry, type Registry, type Runtime } from '../../src/index'
+import { monoripper, publishRelease, startRegistry, type Registry, type Runtime, type RuntimeSettings } from '../../src/index'
 import { buildRelease, caFile, freePort, launchCli, tls, token } from './releases'
 
 /** Room for a flood that a stalled client does not read, so backpressure pauses the relays instead of closing the socket. */
@@ -17,6 +17,7 @@ export default defineContext({ async create({ serve }) {
   return serve({ async fetch(request, server) {
     const path = new URL(request.url).pathname
     if (path === '/api/whoami') return Response.json({ version: '${version}', pid: process.pid, ppid: process.ppid })
+    if (path === '/api/block') { Bun.sleepSync(6000); return new Response('late') }
     if (path === '/api/wait') { await Bun.sleep(20000); return new Response('late') }
     if (path === '/api/stream') return new Response(new ReadableStream({ async pull(controller) { controller.enqueue(new TextEncoder().encode('part;')); await Bun.sleep(50) } }))
     if (path === '/api/live') return server.upgrade(request) ? undefined : new Response('upgrade', { status: 426 })
@@ -56,10 +57,10 @@ export function nodeCluster(prefix: string) {
   })
 
   /** A gateway without local replicas: everything runs on agents. */
-  async function gateway(replicas: number, options: { heartbeatTimeoutMs?: number } = {}): Promise<Runtime> {
+  async function gateway(replicas: number, options: { heartbeatTimeoutMs?: number; recovery?: RuntimeSettings['recovery'] } = {}): Promise<Runtime> {
     const runtime = await monoripper.serve({ release: `shop@${digests.v1}`, registry: { url: registry.url.href, tokenEnv: names.read }, root: directory,
       dataDir: await mkdtemp(join(directory, 'controller-')), initial: { api: { replicas } }, http: { port: 0, websocket }, admin: { port: 0 }, capacity: { maxReplicas: 0 },
-      lifecycle: { shutdownTimeoutMs: 2000 }, cluster: { tls: tls('server'), caFile, tokenEnv: names.cluster, heartbeatTimeoutMs: options.heartbeatTimeoutMs ?? 1500 } })
+      lifecycle: { shutdownTimeoutMs: 2000 }, ...(options.recovery ? { recovery: options.recovery } : {}), cluster: { tls: tls('server'), caFile, tokenEnv: names.cluster, heartbeatTimeoutMs: options.heartbeatTimeoutMs ?? 1500 } })
     cleanup.push(() => runtime.stop())
     return runtime
   }

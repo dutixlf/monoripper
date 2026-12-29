@@ -93,6 +93,7 @@ function validSettings(value: unknown): value is AssignmentSettings {
   const settings = value as AssignmentSettings | null | undefined
   const websocket = settings?.websocket
   return !!settings && !!websocket && integer(settings.startupTimeoutMs, 1) && integer(settings.shutdownTimeoutMs, 1) && integer(settings.maxRequestBodyBytes, 1)
+    && (settings.unresponsiveMs === undefined || integer(settings.unresponsiveMs, 1000))
     && integer(websocket.maxMessageBytes, 1) && integer(websocket.idleTimeoutSeconds, 1, 960) && integer(websocket.maxBufferedBytes, websocket.maxMessageBytes)
 }
 
@@ -190,6 +191,7 @@ export async function startNode(input: NodeConfig): Promise<NodeAgent> {
       const cwd = join(dataDir, 'work', context)
       await mkdir(cwd, { recursive: true, mode: 0o700 })
       const options: RuntimeOptions = { initial: {}, root: cwd, lifecycle: { startupTimeoutMs: settings.startupTimeoutMs, shutdownTimeoutMs: settings.shutdownTimeoutMs },
+        ...(settings.unresponsiveMs ? { recovery: { unresponsiveMs: settings.unresponsiveMs } } : {}),
         http: { maxRequestBodyBytes: settings.maxRequestBodyBytes, websocket: settings.websocket }, ...(config.logging ? { logging: config.logging } : {}),
         env: { ...config.env, [config.controller.tokenEnv]: '', ...(config.registry ? { [config.registry.tokenEnv]: '' } : {}) } }
       const startup = startWorker(context, { app: loaded.app, cwd, release, services: services.url.href }, options, exited => {

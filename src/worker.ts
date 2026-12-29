@@ -233,6 +233,7 @@ async function stopAndExit(): Promise<void> {
 
 process.on('message', async (message: unknown) => {
   if (!message || typeof message !== 'object' || !('type' in message)) return
+  if (message.type === 'ping') { send({ type: 'pong' }); return }
   if (message.type === 'stop') {
     if ('timeoutMs' in message && typeof message.timeoutMs === 'number') stopTimeoutMs = message.timeoutMs
     await stopAndExit()

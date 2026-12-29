@@ -10,6 +10,8 @@ import { maxControlBytes, postJson, readControlBody, sameSecret } from './cluste
 /** Worker settings the controller sends with every assignment so all nodes behave alike. */
 export interface AssignmentSettings {
   startupTimeoutMs: number; shutdownTimeoutMs: number; maxRequestBodyBytes: number
+  /** `recovery.unresponsiveMs`; the agent watches its own processes. Agents before 1.1 ignore it. */
+  unresponsiveMs?: number
   websocket: { maxMessageBytes: number; idleTimeoutSeconds: number; maxBufferedBytes: number }
 }
 export interface Heartbeat {

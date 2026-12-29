@@ -55,6 +55,7 @@ Set exactly one of `app` and `release`.
 | `recovery.backoffMs` | `100` | Pause before the first attempt. It doubles with each further one |
 | `recovery.maxBackoffMs` | `30000`, or `backoffMs` if that is larger | Longest pause, and the pause once the budget is exhausted. At least `backoffMs` |
 | `recovery.resetAfterMs` | `60000` | How long all replicas must stay ready before the count returns to 0 |
+| `recovery.unresponsiveMs` | `0` | Kill and replace a replica whose event loop answers nothing for this long, at least 1000. `0` turns it off. See [hung replicas](control.md#hung-replicas) |
 
 [Recovery](control.md#recovery) explains how these work together.
 

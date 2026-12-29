@@ -17,7 +17,7 @@ Open `http://127.0.0.1:3000/api/user/status`. Use Bun 1.3.13, the version in `.b
 | Path | Contents |
 | --- | --- |
 | [`src/`](../src) | The package. `cli.ts` is the CLI and `index.ts` the SDK |
-| [`tests/`](../tests) | `unit`, `e2e`, `compat`, `container`, `autobahn`, `soak` |
+| [`tests/`](../tests) | `unit`, `e2e`, `compat`, `contract`, `container`, `autobahn`, `soak` |
 | [`examples/`](../examples) | Apps you can run, also used by tests |
 | [`docs/`](README.md) | This documentation |
 | [`specs/`](../specs/README.md) | Design, decisions, plans and verification records |
@@ -42,6 +42,17 @@ MONORIPPER_TEST_OTHER_BUN=/path/to/other/bun bun test tests/e2e/release-bun-vers
 ```
 
 `check:specs` checks the structure of `specs/`, and links and anchors in the README, `docs/`, `examples/` and `specs/`.
+
+### Compatibility with 1.0.0
+
+Code, configs, state and releases made for 1.0.0 must keep working until 2.0. Two checks guard that:
+
+- `tests/contract` holds the type declarations and `control.proto` of the published 1.0.0. The type check compares the SDK with them, and a test compares CLI flags, field numbers and accepted configs. It runs with every type check and test run.
+- `bun run test:compat` installs 1.0.0 from npm and mixes it with this checkout: state files opened by one version after the other, each CLI with the other's controller, releases, registries and node agents. Run it before a release. `MONORIPPER_BASELINE` can name a local archive of 1.0.0.
+
+Two things follow for new features. The state file cannot get new fields, because 1.0.0 refuses to open one with a field it does not know, and nobody could go back. And 1.0.0 ignores unknown fields in ownership rules, assignments to agents and protobuf messages, so new ones there must be safe to ignore.
+
+### Soak and container tests
 
 The soak test is run on request:
 

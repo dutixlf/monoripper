@@ -112,6 +112,8 @@ e03 gate: fake-clock tests are deterministic. Real load measurements cannot be r
 
 Consider a later `v1.1.0` for additive capabilities on the stable `v1.0.0` baseline. Keep the existing SDK, config, CLI and wire contracts working with the new options disabled. Verify that contract with a consumer test suite before calling the release backward-compatible. Breaking contract changes are not part of `v1.1.0`.
 
+Implemented on that basis and not released yet: `restart`, `recovery.unresponsiveMs`, `lifecycle.startConcurrency`, `requestTimeoutMs` in ownership rules, balancing by unanswered requests, `listReleases` and `deleteRelease`. The consumer test suite is `bun run test:compat` with `tests/contract`, see [development](../docs/development.md#compatibility-with-100).
+
 ## Plan verification
 
 `python3 scripts/check-specs.py` checks document structure and local links, not future runtime behavior.

@@ -49,6 +49,7 @@
     "test:elysia": "bun scripts/test-elysia.ts",
     "test:elysia:postgres": "bun scripts/test-elysia-postgres.ts",
     "test:package": "bun scripts/test-package.ts",
+    "test:compat": "bun scripts/test-compat.ts",
     "test:landing": "bash scripts/test-land-branch.sh",
     "test:container": "bash tests/container/boundaries.sh && bash tests/container/lifecycle.sh",
     "test:soak": "bun tests/soak/run.ts",

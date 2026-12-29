@@ -1,5 +1,5 @@
 import { Controller, type ControllerSource } from '../../src/controller'
-import type { Ownership, RuntimeSettings } from '../../src/definitions'
+import { MonoripperError, type Ownership, type RuntimeSettings } from '../../src/definitions'
 import type { ManagedWorker, WorkerSource } from '../../src/process-worker'
 import { StateStore, type Snapshot } from '../../src/state-store'
 import { WorkerPool } from '../../src/worker-pool'
@@ -30,10 +30,11 @@ export async function harness(options: {
   const pool = new WorkerPool(settings, context => controller.unexpectedExit(context), settings.capacity?.maxReplicas ?? 64)
   const hooks = { start: options.start ?? (() => {}) as Start }
   const internals = pool as unknown as { localStarting: number; register(worker: ManagedWorker): ManagedWorker; place: unknown }
-  internals.place = async (context: string, source: WorkerSource, onExit: (worker: ManagedWorker) => void) => {
+  internals.place = async (context: string, source: WorkerSource, onExit: (worker: ManagedWorker) => void, signal: AbortSignal) => {
     internals.localStarting++
     try {
       await hooks.start(context, source)
+      if (signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
       const die = () => { if (!worker.exited) { worker.exited = true; onExit(worker) } }
       const worker: FakeWorker = { context, pid: ++pid, port: 1, token: '', node: 'local', id: String(pid), servicesToken: '', ...(source.release ? { release: source.release } : {}),
         endpoint: { hostname: '127.0.0.1', port: 1, headers: {} }, exited: false, draining: false, published: false, inFlight: 0, waiting: 0, sockets: new Set(), streams: new Set(),

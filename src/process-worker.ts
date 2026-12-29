@@ -22,7 +22,7 @@ export interface ManagedWorker {
   /** Credential the worker presents with `services.fetch`. */
   servicesToken: string
   exited: boolean; draining: boolean; published: boolean; inFlight: number
-  /** Requests and WebSocket handshakes the replica has not answered yet; open response bodies do not count. */
+  /** Requests and WebSocket handshakes the replica has not answered yet, and recent failures, see WorkerPool.answered(). Open response bodies do not count. */
   waiting: number
   /** Relayed WebSockets; drain asks each to close with 1001 and waits until the set is empty. */
   sockets: Set<{ goAway(): void; replicaExited(): void }>
@@ -118,9 +118,14 @@ export async function startWorker(context: string, source: WorkerSource, options
         askedAt = now
         try { child.send({ type: 'ping' }) } catch { /* it is exiting */ }
       } else if (now - askedAt >= limit) {
-        clearInterval(watchdog)
-        logEvent(format, 'error', { event: 'worker_unresponsive', context, worker: child.pid, silentMs: Math.round(now - askedAt) })
-        child.kill('SIGKILL')
+        // After a shorter stall of this process, this timer can run before the answer is read. Read what has arrived first.
+        const asked = askedAt
+        setTimeout(() => {
+          if (askedAt !== asked || worker.draining || worker.exited) return
+          clearInterval(watchdog)
+          logEvent(format, 'error', { event: 'worker_unresponsive', context, worker: child.pid, silentMs: Math.round(performance.now() - asked) })
+          child.kill('SIGKILL')
+        }, 10)
       }
     }, every)
   }

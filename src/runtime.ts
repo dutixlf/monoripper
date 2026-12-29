@@ -220,11 +220,13 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         handshakes++
         worker.inFlight++
         worker.waiting++
+        let answer = 500
         try {
           const result = await connectWebSocket({ port: endpoint.port, hostname: endpoint.hostname, ...(endpoint.tls ? { tls: endpoint.tls } : {}),
             target: url.pathname + url.search, headers,
             signal: AbortSignal.any([request.signal, deadline]), maxMessageBytes: limits.maxMessageBytes, maxBufferedBytes: limits.maxBufferedBytes,
             closeTimeoutMs: closeTimeout, idleTimeoutMs: limits.idleTimeoutSeconds * 1000 })
+          answer = 'relay' in result ? 101 : result.status
           if (!('relay' in result)) return result.status < 200 ? reject(502, 'UPSTREAM_ERROR') : new Response(result.body, { status: result.status, headers: result.headers })
           const { relay } = result
           if (stopping || worker.draining || worker.exited) { relay.abort(); return reject(503, stopping ? 'SHUTTING_DOWN' : 'CONTEXT_UNAVAILABLE') }
@@ -238,13 +240,16 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
           return undefined
         } catch {
           return reject(deadline.aborted ? 504 : 502, deadline.aborted ? 'DEADLINE_EXCEEDED' : 'UPSTREAM_ERROR')
-        } finally { handshakes--; worker.inFlight--; worker.waiting--; client.timeout(clientIdleSeconds) }
+        } finally { handshakes--; worker.inFlight--; pool.answered(worker, answer); client.timeout(clientIdleSeconds) }
       }
       worker.waiting++
-      const result = await proxy({ worker, client, timeoutMs: budget, idleTimeoutMs: streamIdleTimeout, maxRequestBytes, onCut: reason => metrics.bodyCut(owner, reason),
-        request: { method: request.method, target: url.pathname + url.search, headers, body: request.method === 'GET' || request.method === 'HEAD' ? null : request.body } })
-        .finally(() => { worker.waiting-- })
-      return result instanceof Response ? result : reject(result.status, result.code)
+      let answer = 500
+      try {
+        const result = await proxy({ worker, client, timeoutMs: budget, idleTimeoutMs: streamIdleTimeout, maxRequestBytes, onCut: reason => metrics.bodyCut(owner, reason),
+          request: { method: request.method, target: url.pathname + url.search, headers, body: request.method === 'GET' || request.method === 'HEAD' ? null : request.body } })
+        answer = result.status
+        return result instanceof Response ? result : reject(result.status, result.code)
+      } finally { pool.answered(worker, answer) }
     })()
     metrics.observe(context, request.method, response?.status ?? 101, (performance.now() - started) / 1000)
     return response

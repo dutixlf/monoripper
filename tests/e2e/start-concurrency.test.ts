@@ -2,8 +2,10 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { NodeUnavailableError } from '../../src/cluster'
 import { validateRuntimeConfig } from '../../src/config'
 import { monoripper, type Ownership, type RuntimeSettings } from '../../src/index'
+import { WorkerPool } from '../../src/worker-pool'
 import { digest, harness } from '../helpers/controller'
 import { processStart, until } from '../helpers/control'
 import { failure } from '../helpers/failure'
@@ -81,6 +83,40 @@ export default defineContext({ async create({ serve }) { writeFileSync(${JSON.st
     expect(pids.length).toBeGreaterThan(1)
     expect(pids.filter(pid => processStart(pid) !== undefined)).toEqual([])
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('a context that cannot start does not cost another one the change it had accepted', async () => {
+  const change = async () => {
+    const { h, state } = await counted({ a: 1, b: 1, c: 0 })
+    await h.controller.initialize()
+    state.at = () => Bun.sleep(100)
+    const { id } = await h.set('b', { replicas: 3 })
+    await until(() => h.controller.operation(id).phase === 'applying')
+    const snapshot = h.store.read()
+    await h.controller.close()
+    return { id, snapshot }
+  }
+  const { id, snapshot } = await change()
+  const h = await harness({ releases, initial: {}, state: next => Object.assign(next, snapshot), settings: { lifecycle: { startConcurrency: 4 } },
+    start: async context => { if (context === 'a') throw new Error('no database'); await Bun.sleep(20) } })
+  await expect(h.controller.initialize()).rejects.toThrow('no database')
+  expect(h.controller.operation(id)).toMatchObject({ phase: 'succeeded', replicas: 3 })
+  expect(h.store.current.desired.b).toBe(3)
+  await h.controller.close()
+  expect(h.alive()).toEqual([])
+})
+
+test('a start that falls back from a lost node does not exceed the local capacity', async () => {
+  const root = join(import.meta.dir, '../fixtures/local')
+  const asked: string[] = []
+  const cluster = { placeable: () => [{ id: 'gone', free: 8, replicas: -1 }], startWorker: async (id: string) => { asked.push(id); await Bun.sleep(20); throw new NodeUnavailableError('NODE_UNREACHABLE', 'gone') } }
+  const pool = new WorkerPool({ initial: {}, lifecycle: { startConcurrency: 4 } }, () => {}, 2, cluster as never)
+  const source = { app: { project: 'capacity', contexts: { s: { entry: join(root, 'streams.ts'), owns: path('/s/*') } } }, cwd: root, release: v1, compatibility: {} as never }
+  try {
+    expect((await failure(pool.fill('s', 4, source))).code).toBe('NODE_UNREACHABLE')
+    expect(asked).toHaveLength(4)
+    expect([pool.ready('s').length, pool.processes]).toEqual([2, 2])
+  } finally { await pool.stop() }
 })
 
 test('startConcurrency is 1 to 64', () => {

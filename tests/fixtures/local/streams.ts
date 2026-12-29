@@ -20,6 +20,7 @@ export default defineContext({
         case 'pid': return Response.json({ pid: process.pid, cancelled })
         case 'sleep': await Bun.sleep(ms); return new Response('awake')
         case 'block': Bun.sleepSync(ms); return new Response(String(process.pid))
+        case 'fails-on': if (Number(url.searchParams.get('pid')) === process.pid) return new Response('broken', { status: 500 }); await Bun.sleep(ms); return new Response('ok')
         case 'never': return new Promise<Response>(() => {})
         case 'ticks': return new Response(ticks(Number(url.searchParams.get('count') ?? 5), ms), { headers: { 'content-type': 'text/event-stream' } })
         case 'silent': return new Response(body(() => {}))

@@ -102,15 +102,19 @@ export class Controller {
       if (this.releaseMode && !release) continue
       this.routing.set(context, { owns: await this.ownership(context, release), ...(release ? { release } : {}) })
     }
-    const bringUp = async (context: string) => {
+    const replay = async (context: string) => {
       const pending = this.activeOperation(context)
       if (pending) await this.enqueue(context, () => this.apply(pending.id, true))
+    }
+    const bringUp = async (context: string) => {
       // Replayed growth can roll back desired state without any old processes still alive.
       if (this.routing.has(context) && Object.hasOwn(this.store.current.desired, context)) await this.enqueue(context, () => this.coldScale(context))
     }
     const contexts = Object.keys(snapshot.desired)
-    if ((this.options.lifecycle?.startConcurrency ?? 1) === 1) for (const context of contexts) await bringUp(context)
+    if ((this.options.lifecycle?.startConcurrency ?? 1) === 1) for (const context of contexts) { await replay(context); await bringUp(context) }
     else await this.pool.shareStarts(async () => {
+      // First, because the cancellation below would fail these accepted operations and roll them back.
+      await Promise.all(contexts.map(replay))
       const failure = new FirstFailure()
       // One context that cannot start stops the whole start, so end the others early, but wait until they have cleaned up.
       await Promise.all(contexts.map(context => bringUp(context).catch(error => { failure.add(error); this.pool.cancelStarts() })))

@@ -16,6 +16,9 @@ export class FirstFailure {
   rethrow() { if (this.failure) throw this.failure.error }
 }
 
+/** How long a failed request counts as unanswered when the next replica is picked. */
+const failureWeightMs = 1000
+
 /** Hands out a fixed number of slots, first come, first served. */
 class Slots {
   private queue: (() => void)[] = []
@@ -54,6 +57,14 @@ export class WorkerPool {
     this.turns.set(context, chosen + 1)
     return ready[chosen]
   }
+  /**
+   * Ends one unit of `waiting`. A server error keeps it for a while: a replica that fails at once would otherwise always
+   * have the fewest unanswered requests and get most of the traffic, for example until a remote crash is noticed.
+   */
+  answered(worker: ManagedWorker, status: number) {
+    if (status < 500) worker.waiting--
+    else setTimeout(() => { worker.waiting-- }, failureWeightMs).unref()
+  }
   targets() { return this.workers.filter(worker => worker.published && !worker.exited && !worker.draining).map(({ context, pid, endpoint }) => ({ context, pid, endpoint })) }
   inFlight(context: string) { return this.workers.reduce((sum, worker) => sum + (worker.context === context ? worker.inFlight : 0), 0) }
   sockets(context: string) { return this.workers.reduce((sum, worker) => sum + (worker.context === context ? worker.sockets.size : 0), 0) }
@@ -82,11 +93,14 @@ export class WorkerPool {
     if (!choices.length) throw new MonoripperError('CAPACITY_EXCEEDED', `No node has replica capacity for another ${context} process`)
     let unreachable: unknown
     for (const choice of choices) {
+      // While an earlier choice failed, other starts may have taken the slots of this one.
       if (choice.id === 'local') {
+        if (this.processes >= this.maxReplicas) continue
         this.localStarting++
         try { return this.register(await startWorker(context, source, this.options, onExit, signal)) } finally { this.localStarting-- }
       }
       if (signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
+      if (!this.cluster!.placeable(source.compatibility).some(node => node.id === choice.id)) continue
       try { return this.register(await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit, signal)) } catch (error) {
         if (!(error instanceof NodeUnavailableError)) throw error
         unreachable = error

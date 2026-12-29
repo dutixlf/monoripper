@@ -52,3 +52,41 @@ test('the replica with the fewest unanswered requests is next, in turn among equ
   expect(picks(1)).toEqual([b!.pid])
   await h.controller.close()
 })
+
+test('a replica that fails at once does not attract the traffic of the others', async () => {
+  const h = await harness({ releases: { [digest('1')]: { api: [{ method: '*', path: '/api/*' }] } }, initial: { api: 4 } })
+  await h.controller.initialize()
+  const [broken] = h.ready('api')
+  let failed = 0
+  // Every other request stays unanswered, so the broken replica would have the fewest each time.
+  for (let index = 0; index < 100; index++) {
+    const worker = h.pool.pick('api')!
+    worker.waiting++
+    if (worker === broken) { failed++; h.pool.answered(worker, index % 2 ? 502 : 500) }
+  }
+  expect(failed).toBe(25)
+  // The failures are forgotten, so a replica that works again gets its share.
+  await until(() => broken!.waiting === 0, 3000)
+  h.pool.pick('api')!.waiting++
+  h.pool.answered(broken!, 200)
+  expect(broken!.waiting).toBe(0)
+  await h.controller.close()
+})
+
+test('under load a failing replica gets no more than its share', async () => {
+  await withReplicas(3, async (runtime, get) => {
+    const { pid } = JSON.parse(await get('/s/pid')) as { pid: number }
+    const counts = { failed: 0, total: 0 }
+    const end = performance.now() + 1500
+    await Promise.all(Array.from({ length: 12 }, async () => {
+      while (performance.now() < end) {
+        const response = await fetch(new URL(`/s/fails-on?pid=${pid}&ms=20`, runtime.url))
+        await response.text()
+        counts.total++
+        if (response.status === 500) counts.failed++
+      }
+    }))
+    expect(counts.failed).toBeGreaterThan(0)
+    expect(counts.failed / counts.total).toBeLessThan(0.34)
+  })
+})

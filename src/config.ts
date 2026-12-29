@@ -112,8 +112,9 @@ export function validateRuntimeConfig(config: Settings): void {
     if (config.logging.format !== undefined && !['text', 'json'].includes(config.logging.format)) throw new MonoripperError('INVALID_CONFIG', 'logging.format must be text or json')
   }
   if (config.lifecycle !== undefined) {
-    assertKeys(config.lifecycle, ['startupTimeoutMs', 'shutdownTimeoutMs', 'requestTimeoutMs', 'streamIdleTimeoutMs'], 'lifecycle')
+    assertKeys(config.lifecycle, ['startupTimeoutMs', 'shutdownTimeoutMs', 'requestTimeoutMs', 'streamIdleTimeoutMs', 'startConcurrency'], 'lifecycle')
     for (const [name, value] of Object.entries(config.lifecycle)) positive(value, `lifecycle.${name}`, name === 'streamIdleTimeoutMs')
+    if ((config.lifecycle.startConcurrency ?? 1) > 64) throw new MonoripperError('INVALID_CONFIG', 'lifecycle.startConcurrency exceeds 64')
   }
   if (config.env !== undefined) {
     assertKeys(config.env, Object.keys(config.env ?? {}), 'env')

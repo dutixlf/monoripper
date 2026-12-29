@@ -9,7 +9,7 @@ import { Autoscaler, defaultAutoscale } from './autoscale'
 import { isActive, totalReplicas, type Snapshot, type StateStore, type StoredOperationView } from './state-store'
 import { logEvent } from './log'
 import { NodeUnavailableError } from './cluster'
-import type { WorkerPool } from './worker-pool'
+import { FirstFailure, type WorkerPool } from './worker-pool'
 import type { WorkerSource } from './process-worker'
 import { collectReleases, type ReleaseCache } from './release-cache'
 
@@ -102,12 +102,20 @@ export class Controller {
       if (this.releaseMode && !release) continue
       this.routing.set(context, { owns: await this.ownership(context, release), ...(release ? { release } : {}) })
     }
-    for (const context of Object.keys(snapshot.desired)) {
+    const bringUp = async (context: string) => {
       const pending = this.activeOperation(context)
       if (pending) await this.enqueue(context, () => this.apply(pending.id, true))
       // Replayed growth can roll back desired state without any old processes still alive.
       if (this.routing.has(context) && Object.hasOwn(this.store.current.desired, context)) await this.enqueue(context, () => this.coldScale(context))
     }
+    const contexts = Object.keys(snapshot.desired)
+    if ((this.options.lifecycle?.startConcurrency ?? 1) === 1) for (const context of contexts) await bringUp(context)
+    else await this.pool.shareStarts(async () => {
+      const failure = new FirstFailure()
+      // One context that cannot start stops the whole start, so end the others early, but wait until they have cleaned up.
+      await Promise.all(contexts.map(context => bringUp(context).catch(error => { failure.add(error); this.pool.cancelStarts() })))
+      failure.rethrow()
+    })
     void this.collectReleases()
   }
   /**

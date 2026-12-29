@@ -5,6 +5,25 @@ import { drainGraceMs } from './proxy'
 import { closeIdleConnections } from './upstream'
 import { NodeUnavailableError, type AssignmentSettings, type Cluster } from './cluster'
 
+/** The error of several parallel starts to report: the first one, except that a real failure counts more than a start that was only cancelled. */
+export class FirstFailure {
+  private failure?: { error: unknown }
+  get occurred() { return this.failure !== undefined }
+  add(error: unknown) {
+    const cancelled = this.failure?.error instanceof MonoripperError && this.failure.error.code === 'SHUTTING_DOWN'
+    if (!this.failure || cancelled) this.failure = { error }
+  }
+  rethrow() { if (this.failure) throw this.failure.error }
+}
+
+/** Hands out a fixed number of slots, first come, first served. */
+class Slots {
+  private queue: (() => void)[] = []
+  constructor(private free: number) {}
+  async take() { if (this.free) this.free--; else await new Promise<void>(resolve => this.queue.push(resolve)) }
+  give() { const next = this.queue.shift(); if (next) next(); else this.free++ }
+}
+
 /** Owns processes and request leases; controller owns desired counts and serialization. */
 export class WorkerPool {
   private workers: ManagedWorker[] = []
@@ -12,6 +31,8 @@ export class WorkerPool {
   /** Slots promised to running starts whose processes do not exist yet, so contexts starting in parallel cannot split the last ones. */
   private reserved = 0
   private abort = new AbortController()
+  /** Set while the runtime starts: all contexts share these slots. */
+  private shared?: Slots
   /** Where each context's next search for a replica starts. */
   private turns = new Map<string, number>()
   constructor(private options: RuntimeOptions, private onUnexpectedExit: (context: string) => void, readonly maxReplicas = 64, private cluster?: Cluster) {}
@@ -53,7 +74,8 @@ export class WorkerPool {
    * Places one replica on the node with the fewest replicas (ties by node id): this process, or a healthy node agent
    * that runs the release's runtime and has a free slot. A node that cannot take the replica is skipped for the next candidate.
    */
-  private async place(context: string, source: WorkerSource, onExit: (worker: ManagedWorker) => void): Promise<ManagedWorker> {
+  private async place(context: string, source: WorkerSource, onExit: (worker: ManagedWorker) => void, signal: AbortSignal): Promise<ManagedWorker> {
+    if (signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
     const local = this.processes < this.maxReplicas ? [{ id: 'local', replicas: this.processes }] : []
     const remote = source.release ? this.cluster?.placeable(source.compatibility) ?? [] : []
     const choices = [...local, ...remote].sort((a, b) => a.replicas - b.replicas || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -62,10 +84,10 @@ export class WorkerPool {
     for (const choice of choices) {
       if (choice.id === 'local') {
         this.localStarting++
-        try { return this.register(await startWorker(context, source, this.options, onExit, this.abort.signal)) } finally { this.localStarting-- }
+        try { return this.register(await startWorker(context, source, this.options, onExit, signal)) } finally { this.localStarting-- }
       }
-      if (this.abort.signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
-      try { return this.register(await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit, this.abort.signal)) } catch (error) {
+      if (signal.aborted) throw new MonoripperError('SHUTTING_DOWN', 'Worker startup cancelled during shutdown')
+      try { return this.register(await this.cluster!.startWorker(choice.id, context, source.release!, this.settings(), onExit, signal)) } catch (error) {
         if (!(error instanceof NodeUnavailableError)) throw error
         unreachable = error
       }
@@ -86,6 +108,28 @@ export class WorkerPool {
     return Math.max(0, Math.max(0, this.maxReplicas - this.processes) + remote - this.reserved)
   }
 
+  private get startConcurrency() { return this.options.lifecycle?.startConcurrency ?? 1 }
+  /** Runs `work` for up to `startConcurrency` of `count` replicas at once. After a failure no further one begins; the first error is thrown once all ended. */
+  private async startEach(count: number, work: (signal: AbortSignal) => Promise<void>, cancelOthers: boolean): Promise<void> {
+    const workers = Math.min(count, this.startConcurrency)
+    const cancel = new AbortController()
+    const signal = workers > 1 && cancelOthers ? AbortSignal.any([this.abort.signal, cancel.signal]) : this.abort.signal
+    const failure = new FirstFailure()
+    const next = async () => {
+      while (count > 0 && !failure.occurred) {
+        count--
+        try { await work(signal) } catch (error) { failure.add(error); if (cancelOthers) cancel.abort() }
+      }
+    }
+    await Promise.all(Array.from({ length: workers }, next))
+    failure.rethrow()
+  }
+  /** Lets all contexts start at once while they share `startConcurrency`. */
+  async shareStarts(work: () => Promise<void>): Promise<void> {
+    this.shared = new Slots(this.startConcurrency)
+    try { await work() } finally { this.shared = undefined }
+  }
+
   /**
    * Starts ready but unpublished replicas. Capacity for all of them is reserved first, so a start that cannot fit fails
    * before it launches anything. On any failure the started ones are stopped and the error is rethrown.
@@ -93,19 +137,22 @@ export class WorkerPool {
   async startCandidates(context: string, count: number, source: WorkerSource): Promise<ManagedWorker[]> {
     const free = this.free(source.release ? source.compatibility : undefined)
     if (count > free) throw new MonoripperError('CAPACITY_EXCEEDED', `${context} needs ${count} more processes, but only ${free} can start (capacity.maxReplicas is ${this.maxReplicas})`)
-    const candidates: ManagedWorker[] = []
+    const candidates: ManagedWorker[] = [], shared = this.shared
     let pending = count
     this.reserved += pending
     try {
-      while (candidates.length < count) {
-        const placing = this.place(context, source, exited => {
-          this.workers = this.workers.filter(item => item !== exited)
-          if (exited.published && !exited.draining) this.onUnexpectedExit(exited.context)
-        })
-        // place() has already counted the starting process, so its reservation ends here, before the first await.
-        pending--; this.reserved--
-        candidates.push(await placing)
-      }
+      await this.startEach(count, async signal => {
+        await shared?.take()
+        try {
+          const placing = this.place(context, source, exited => {
+            this.workers = this.workers.filter(item => item !== exited)
+            if (exited.published && !exited.draining) this.onUnexpectedExit(exited.context)
+          }, signal)
+          // place() has already counted the starting process, so its reservation ends here, before the first await.
+          pending--; this.reserved--
+          candidates.push(await placing)
+        } finally { shared?.give() }
+      }, true)
       this.assertAlive(candidates)
       return candidates
     } catch (error) {
@@ -158,15 +205,15 @@ export class WorkerPool {
   }
 
   /**
-   * Adds missing replicas one by one and publishes each as soon as it is ready, so a failure or missing capacity
+   * Adds missing replicas and publishes each as soon as it is ready, so a failure or missing capacity
    * keeps the ones that did start. Each missing replica is tried once.
    */
   async fill(context: string, count: number, source: WorkerSource): Promise<void> {
-    for (let missing = count - this.ready(context).length; missing > 0; missing--) {
+    await this.startEach(Math.max(0, count - this.ready(context).length), async () => {
       const [worker] = await this.startCandidates(context, 1, source)
       this.assertAlive([worker!])
       worker!.published = true
-    }
+    }, false)
   }
 
   async stop(): Promise<void> {

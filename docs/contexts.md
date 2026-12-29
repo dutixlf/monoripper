@@ -206,6 +206,14 @@ No claims are allowed by default. List them in the config: `services: { claims: 
 
 A replica starts its resources, imports the context, calls `create` and then reports ready. If anything throws, it cleans up and the start fails with `CONTEXT_START_FAILED`. The limit is `lifecycle.startupTimeoutMs`. When the whole runtime starts, `serve` prints the message of the error. When a restart, scale or deploy fails later, `status` shows only the code and the [log](operations.md#logs) has the message.
 
+Replicas start one after another, also those of different contexts when the runtime starts. With many replicas or slow starts, let several start at once:
+
+```ts
+  lifecycle: { startConcurrency: 4 },
+```
+
+When the runtime starts, all contexts share this number. Later, each scale, deploy, restart or recovery of a context has it for itself. Before you raise it, make sure that your start code can run in parallel with itself and with other contexts. Database migrations in `create`, for example, need a lock. Every starting process also takes a CPU core for a moment.
+
 On shutdown a replica leaves routing, finishes requests and responses, stops the server, runs `stop()` and releases resources. All of it has to fit into `lifecycle.shutdownTimeoutMs`. Shortly before that, 2 seconds or half of the limit if that is less, the gateway ends bodies that are still open, so an endless stream does not cost the replica its cleanup. A request without response headers at the limit gets the process killed, and the operation reports `SHUTDOWN_TIMEOUT`. If the controller disappears, replicas on its machine shut themselves down within the same limit.
 
 An unhandled exception gives the client `500 {"error":"INTERNAL_ERROR"}` without details. Your own error handlers run first. To see the message, pass [`onDiagnostic`](sdk.md#serve) to programmatic `serve`. Messages can contain user data, so filter them before you store them.

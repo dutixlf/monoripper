@@ -48,6 +48,7 @@ Set exactly one of `app` and `release`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `lifecycle.startupTimeoutMs` | `15000` | Time for a replica to become ready |
+| `lifecycle.startConcurrency` | `1` | Replicas that may [start at the same time](contexts.md#startup-shutdown-and-errors), at most 64 |
 | `lifecycle.shutdownTimeoutMs` | `10000` | Time to drain and clean up before the process is killed |
 | `lifecycle.requestTimeoutMs` | `30000` | Time from the request to the response headers, a request body the handler waits for included. Then 504. A [route](contexts.md#route-ownership) can have its own |
 | `lifecycle.streamIdleTimeoutMs` | `300000` | Longest silence of a [response body](websocket.md#streaming-and-sse) before it is cut. `0` turns the limit off |

@@ -9,6 +9,7 @@ Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and rele
 - `monoripper restart` and `setContext({ restart: true })` replace all replicas of a context with new ones without a gap in service. In source mode the new ones run the code
   that is on disk, so one context can be updated without restarting the runtime. `SetContextRequest` has a new field `restart` (8) in `control.proto`.
 - `recovery.unresponsiveMs` kills and replaces a replica whose event loop stays blocked for that long. Before, a replica in an endless loop stayed until someone killed it. Off by default.
+- `lifecycle.startConcurrency` lets several replicas start at the same time. The default stays 1.
 
 ### Gateway
 

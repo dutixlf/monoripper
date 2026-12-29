@@ -105,6 +105,8 @@ export interface RuntimeSettings {
   logging?: { format?: 'text' | 'json' }
   lifecycle?: {
     startupTimeoutMs?: number; shutdownTimeoutMs?: number
+    /** Replicas that may start at the same time: across all contexts when the runtime starts, per context later. Default 1, at most 64. */
+    startConcurrency?: number
     /** Time until response headers, including the request body the handler waits for. Default 30000. */
     requestTimeoutMs?: number
     /** Longest silence of a response body, counting both replica output and client reads. Default 300000; 0 disables it. */

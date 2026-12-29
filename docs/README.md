@@ -1,6 +1,6 @@
 # Monoripper documentation
 
-These pages describe `1.0.0`. If you run a 0.x version, read [Upgrade from 0.x](upgrading.md) first. What changed in each version is in the [changelog](../CHANGELOG.md).
+These pages describe `1.1.0`. If you run a 0.x version, read [Upgrade from 0.x](upgrading.md) first. What changed in each version is in the [changelog](../CHANGELOG.md).
 
 ## Start here
 
@@ -16,7 +16,7 @@ These pages describe `1.0.0`. If you run a 0.x version, read [Upgrade from 0.x](
 - [Releases](releases.md): pack, publish, deploy, roll back
 - [Cluster and autoscaling](cluster.md)
 - [Operations](operations.md): probes, metrics, logs, proxies, containers
-- [Upgrade from 0.x](upgrading.md): breaking changes, state files, going back
+- [Upgrade](upgrading.md): from 1.0, and from 0.x with its breaking changes, state files and going back
 
 ## Reference
 

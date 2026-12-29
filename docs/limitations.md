@@ -1,6 +1,6 @@
 # Limitations
 
-What Monoripper 1.0.0 does not do, and what that means for you.
+What Monoripper 1.1.0 does not do, and what that means for you.
 
 ## Availability
 

@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and releases keep working unchanged. New options are off by default.
+Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and releases keep working unchanged. New options are off by default; the choice of replica for a request changed for everyone.
+[Upgrade from 1.0](docs/upgrading.md#from-10-to-11) has the details.
 
 ### Control plane
 

@@ -1,6 +1,6 @@
 # Upgrade from 0.x
 
-This page is for moving from `0.1.0-prototype` or `0.2.0-prototype` to `1.0.0`. The full list of changes is in the [changelog](../CHANGELOG.md); entries there marked **Breaking** are all covered here.
+If you run 1.0, only [the last section](#from-10-to-11) is for you. The rest of this page is for moving from `0.1.0-prototype` or `0.2.0-prototype` to 1.x. The full list of changes is in the [changelog](../CHANGELOG.md); entries there marked **Breaking** are all covered here.
 
 ## Steps
 
@@ -8,7 +8,7 @@ This page is for moving from `0.1.0-prototype` or `0.2.0-prototype` to `1.0.0`. 
 2. Let running operations finish: `status` shows no context with fewer ready replicas than desired, and `operation --id <id> --wait` returns for the last one.
 3. Stop the runtime, and in a cluster all node agents.
 4. Back up the state directory.
-5. Run `bun add monoripper@1.0.0` everywhere, then start the controller and the agents. In release mode the registry or the bootstrap archive must be reachable for this start.
+5. Run `bun add monoripper@1.1.0` everywhere, then start the controller and the agents. In release mode the registry or the bootstrap archive must be reachable for this start.
 
 You can upgrade Bun in the same step or later. Releases built with an older Bun of the same major version keep running.
 
@@ -81,6 +81,16 @@ Also remember:
 - 0.x runs a release only on exactly the Bun version that built it.
 - The controller and all agents go back together.
 - Operations that 1.0.0 trimmed from the history do not come back.
+
+## From 1.0 to 1.1
+
+Nothing has to change. Stop the runtime, run `bun add monoripper@1.1.0` and start it again. Configs, state files, releases, tokens and scripts keep working.
+
+One thing behaves differently without a new option: a request goes to the replica with the fewest unanswered requests, not strictly to the next one. Idle replicas still take turns.
+
+In a cluster, 1.0 and 1.1 controllers and agents work together, so you can upgrade the machines one after another. Until an agent runs 1.1 it ignores `recovery.unresponsiveMs`. `monoripper restart` needs a 1.1 controller; a 1.0 controller refuses it with `INVALID_ARGUMENT`.
+
+To go back to 1.0, first remove the options it does not know from the config: `recovery.unresponsiveMs` and `lifecycle.startConcurrency`. The state file and releases need no change. 1.0 ignores `requestTimeoutMs` in ownership rules and applies `lifecycle.requestTimeoutMs` to every route.
 
 ---
 

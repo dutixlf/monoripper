@@ -76,7 +76,7 @@ An expired certificate shows as `controller_unavailable` in the agent's output o
 
 ## Upgrade Monoripper
 
-Upgrade the controller and all agents together. The heartbeat format can change between versions, and a controller refuses heartbeats it does not understand. It did change between 0.2.0 and 1.0.0.
+Upgrade the controller and all agents together. The heartbeat format can change between versions, and a controller refuses heartbeats it does not understand. It did change between 0.2.0 and 1.0.0. Between 1.0 and 1.1 it did not, see [upgrading](upgrading.md#from-10-to-11).
 
 ## Autoscaling
 

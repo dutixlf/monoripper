@@ -1,6 +1,6 @@
 {
   "name": "monoripper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Run selected Bun.serve or Elysia application contexts in isolated Bun processes.",
   "type": "module",
   "license": "MIT",

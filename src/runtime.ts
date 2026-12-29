@@ -161,7 +161,6 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
   const metrics = new GatewayMetrics()
   let stopping = false
   let stopPromise: Promise<void> | undefined
-  const counters = new Map<string, number>()
   const requestTimeout = options.lifecycle?.requestTimeoutMs ?? 30_000
   const streamIdleTimeout = options.lifecycle?.streamIdleTimeoutMs ?? defaultStreamIdleTimeoutMs
   const maxRequestBytes = options.http?.maxRequestBodyBytes ?? 16 * 1024 * 1024
@@ -199,11 +198,8 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         return reject(400, 'INVALID_UPGRADE')
       }
       if (websocket && relays.size + handshakes >= limits.maxConnections) return reject(503, 'WEBSOCKET_LIMIT')
-      const ready = pool.ready(owner)
-      if (!ready.length) return reject(503, 'CONTEXT_UNAVAILABLE')
-      const counter = counters.get(owner) ?? 0
-      counters.set(owner, (counter + 1) % ready.length)
-      const worker = ready[counter % ready.length]!
+      const worker = pool.pick(owner)
+      if (!worker) return reject(503, 'CONTEXT_UNAVAILABLE')
       const { endpoint } = worker
       const headers = forwardingHeaders(request.headers, true)
       if (!isTrustedPeer(trusted, peer)) stripForwarding(headers)
@@ -221,6 +217,7 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
         client.timeout(0)
         handshakes++
         worker.inFlight++
+        worker.waiting++
         try {
           const result = await connectWebSocket({ port: endpoint.port, hostname: endpoint.hostname, ...(endpoint.tls ? { tls: endpoint.tls } : {}),
             target: url.pathname + url.search, headers,
@@ -239,10 +236,12 @@ export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<
           return undefined
         } catch {
           return reject(deadline.aborted ? 504 : 502, deadline.aborted ? 'DEADLINE_EXCEEDED' : 'UPSTREAM_ERROR')
-        } finally { handshakes--; worker.inFlight--; client.timeout(clientIdleSeconds) }
+        } finally { handshakes--; worker.inFlight--; worker.waiting--; client.timeout(clientIdleSeconds) }
       }
+      worker.waiting++
       const result = await proxy({ worker, client, timeoutMs: budget, idleTimeoutMs: streamIdleTimeout, maxRequestBytes, onCut: reason => metrics.bodyCut(owner, reason),
         request: { method: request.method, target: url.pathname + url.search, headers, body: request.method === 'GET' || request.method === 'HEAD' ? null : request.body } })
+        .finally(() => { worker.waiting-- })
       return result instanceof Response ? result : reject(result.status, result.code)
     })()
     metrics.observe(context, request.method, response?.status ?? 101, (performance.now() - started) / 1000)

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and releases keep working unchanged. New options are off by default.
+
+### Gateway
+
+- A request goes to the replica with the fewest unanswered requests, in turn among equals. Before, a replica with a blocked event loop got its full share, and clients queued behind it.
+
 ## 1.0.0
 
 First stable release. The SDK, config, CLI, control protocol and release format now follow semantic versioning: a breaking change needs a new major version.

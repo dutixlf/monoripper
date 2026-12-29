@@ -12,8 +12,27 @@ export class WorkerPool {
   /** Slots promised to running starts whose processes do not exist yet, so contexts starting in parallel cannot split the last ones. */
   private reserved = 0
   private abort = new AbortController()
+  /** Where each context's next search for a replica starts. */
+  private turns = new Map<string, number>()
   constructor(private options: RuntimeOptions, private onUnexpectedExit: (context: string) => void, readonly maxReplicas = 64, private cluster?: Cluster) {}
   ready(context: string) { return this.workers.filter(worker => worker.context === context && worker.published && !worker.exited && !worker.draining) }
+  /**
+   * The replica for the next request: the one with the fewest unanswered requests, in turn among equals. A replica whose
+   * event loop is blocked answers nothing, so it gets no more than the others have waiting. Open bodies do not count:
+   * a new replica would otherwise get every request until it held as many streams as the old ones.
+   */
+  pick(context: string): ManagedWorker | undefined {
+    const ready = this.ready(context)
+    if (!ready.length) return undefined
+    const start = this.turns.get(context) ?? 0
+    let chosen = start % ready.length
+    for (let step = 1; step < ready.length && ready[chosen]!.waiting > 0; step++) {
+      const index = (start + step) % ready.length
+      if (ready[index]!.waiting < ready[chosen]!.waiting) chosen = index
+    }
+    this.turns.set(context, chosen + 1)
+    return ready[chosen]
+  }
   targets() { return this.workers.filter(worker => worker.published && !worker.exited && !worker.draining).map(({ context, pid, endpoint }) => ({ context, pid, endpoint })) }
   inFlight(context: string) { return this.workers.reduce((sum, worker) => sum + (worker.context === context ? worker.inFlight : 0), 0) }
   sockets(context: string) { return this.workers.reduce((sum, worker) => sum + (worker.context === context ? worker.sockets.size : 0), 0) }

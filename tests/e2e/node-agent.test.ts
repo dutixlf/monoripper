@@ -117,9 +117,9 @@ test('heartbeats continue while every pooled HTTP connection of the process is b
   await agent(master.url)
   try {
     let open = 0
-    // Bun allows 256 concurrent fetches per process and queues the rest.
+    // Bun 1.3 allows 256 concurrent fetches per process and queues the rest; Bun 1.5 opens all of them.
     const held = Array.from({ length: 300 }, () => fetch(holding.url, { signal: release.signal }).then(response => { open++; return response }, () => undefined))
-    await until(() => open === 256)
+    await until(() => open >= 256)
     const before = master.beats().length
     await until(() => master.beats().length >= before + 5, 3000)
     release.abort()

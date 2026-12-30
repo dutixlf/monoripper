@@ -152,7 +152,8 @@ test('lengths, ranges, header bytes and early answers survive the relay', async 
     expect([range.status, range.headers.get('content-range'), range.headers.get('content-length'), await range.text()]).toEqual([206, 'bytes 0-1/10', '2', 'ab'])
     const client = raw(runtime, '')
     client.socket.write(Buffer.from(request('/s/headers?ms=60000', 'GET', 'X-Utf8: \xc3\xa9\r\n'), 'latin1'))
-    await until(() => client.text.endsWith('\r\n\r\nx'))
+    // Headers this long can arrive before the body. Bun 1.5 then sends its own headers at once, and the body in chunks.
+    await until(() => /\r\n\r\n(x|1\r\nx\r\n0\r\n\r\n)$/.test(client.text))
     expect(client.text).toMatch(/\r\nx-utf8: \xc3\xa9\r\n/i)
     expect(client.text).toContain('y'.repeat(60000))
     client.socket.destroy()

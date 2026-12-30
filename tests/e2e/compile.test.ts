@@ -54,6 +54,8 @@ async function run(cmd: string[], cwd: string) {
   return { stdout, stderr, code }
 }
 const compile = (...args: string[]) => run([process.execPath, cli, 'compile', ...args], source)
+/** Warnings about the app and the runtime itself; Bun also reports optional dependencies of installed packages. */
+const warnings = (stderr: string) => stderr.split('\n').filter(line => line.startsWith('warning: ') && !line.includes('/node_modules/'))
 async function launch(directory: string, ...args: string[]) {
   const child = Bun.spawn(['./app', ...args], { cwd: directory, env: { ...process.env, COMPILE_CONTROL_TOKEN: token, COMPILE_VALUE: 'at run time' }, stdout: 'pipe', stderr: 'inherit' })
   const { value } = await child.stdout.getReader().read()
@@ -68,7 +70,8 @@ test.skipIf(supported)('compile names the Bun version it needs', async () => {
 
 test.if(supported)('an executable serves the whole app without its source, recovers and stops cleanly', async () => {
   const built = await compile('--config', 'monoripper.config.ts', '--out', join(root, 'app'), '--asset', 'page.html')
-  expect(built).toMatchObject({ code: 0, stderr: '' })
+  expect(built.code).toBe(0)
+  expect(warnings(built.stderr)).toEqual([])
   expect(JSON.parse(built.stdout)).toMatchObject({ project: 'compiled', bun: Bun.version, file: join(root, 'app') })
   expect(await Bun.file(join(root, 'app')).text().then(text => text.includes('typescriptServices'))).toBe(false)
   const work = join(root, 'work')
@@ -125,6 +128,12 @@ test.if(supported)('serve() in an executable built without monoripper compile fa
   const { code, stderr } = await run([out], source)
   expect(code).toBe(1)
   expect(stderr).toContain('build it with `monoripper compile`')
+}, 60_000)
+
+test.if(supported)('compile warns about a file that the app reads and the executable does not contain', async () => {
+  const { code, stderr } = await compile('--config', 'monoripper.config.ts', '--out', join(root, 'incomplete'))
+  expect(code).toBe(0)
+  expect(warnings(stderr)).toEqual([expect.stringMatching(/shop\.ts:\d+:\d+ .*page\.html/)])
 }, 60_000)
 
 test.if(supported)('compile reports type errors, import violations and release configs, and leaves no file behind', async () => {

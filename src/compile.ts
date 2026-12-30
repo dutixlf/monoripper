@@ -50,7 +50,8 @@ await runExecutable({ config: ${load(config)}, app: ${load(manifest)}, contexts:
     const text = (log: (typeof build.logs)[number]) => `${log.position ? `${log.position.file}:${log.position.line}:${log.position.column} ` : ''}${log.message}`
     if (!build.success) fail('COMPILE_FAILED', build.logs.filter(log => log.level === 'error').map(text).join('\n'))
     // Warnings about the runtime's own code concern commands and modes that an executable does not have.
-    for (const log of build.logs) if (log.level === 'warning' && !owned(log.position?.file)) options.onWarning?.(text(log))
+    // Bun's types call the level `warning`, Bun 1.5.0 calls it `warn`.
+    for (const log of build.logs) if (['warn', 'warning'].includes(log.level) && !owned(log.position?.file)) options.onWarning?.(text(log))
     await rename(temporary, out)
     return { project: app.project, bun: Bun.version, bytes: (await stat(out)).size, file: out }
   } finally { process.off('exit', remove); await rm(temporary, { force: true }) }

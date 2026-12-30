@@ -17,7 +17,7 @@ You need Bun 1.5.0 or newer, and `typescript` as for [`pack`](cli.md#pack). The 
 
 - Build on the platform you deploy to. Bun cannot cross-compile ahead of time.
 - The config module runs during the build, because it names the app. It must not fail when secrets are missing there. Only `app` is used; the other options are read when the executable starts.
-- Files that your code reads at run time are not included. Add them with `--asset`, once per file or folder:
+- Files that your code reads at run time are not included. Bun warns about those it can see; look for `Embed it with --asset`. Add them with `--asset`, once per file or folder:
 
   ```sh
   bunx monoripper compile --config monoripper.config.ts --out ./shop --asset ./templates --asset ./logo.svg

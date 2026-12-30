@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { MonoripperError, type AppDefinition, type RuntimeOptions } from './definitions'
+import { workerCommand } from './embedded'
 import type { WorkerSpec } from './worker'
 import type { OpenStream } from './proxy'
 import { logEvent, pipeLines, workerLine, writeLine } from './log'
@@ -59,7 +60,8 @@ export async function startWorker(context: string, source: WorkerSource, options
   const format = options.logging?.format ?? 'text'
   const output = format === 'json' ? 'pipe' : 'inherit'
   const app = source.app
-  const child = Bun.spawn([process.execPath, script], {
+  const { cmd, ...identity } = workerCommand(script)
+  const child = Bun.spawn(cmd, { ...identity,
     cwd: source.cwd, env, stdout: output, stderr: output,
     ipc(message) {
       if (!message || typeof message !== 'object') return

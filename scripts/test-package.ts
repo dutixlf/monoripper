@@ -40,6 +40,17 @@ async function cli(directory: string) {
   } finally { child.kill('SIGTERM') }
   if (await child.exited !== 0) throw new Error('The installed command did not stop cleanly')
   console.log('PASS: the installed command checks, packs and serves a release')
+  if (Bun.semver.order(Bun.version, '1.5.0') < 0) { console.log('SKIP: monoripper compile needs Bun 1.5'); return }
+  await writeFile(join(directory, 'source.config.ts'), `export default {app:'./app.ts',initial:{api:{replicas:1}},http:{port:0}}\n`)
+  await output([bin, 'compile', '--config', 'source.config.ts', '--out', 'executable'], directory)
+  const executable = Bun.spawn([join(directory, 'executable')], { cwd: tmpdir(), stdout: 'pipe', stderr: 'inherit' })
+  try {
+    const { value } = await executable.stdout.getReader().read()
+    if (!value) throw new Error('The executable did not start')
+    if ((await fetch(new URL('/status', JSON.parse(new TextDecoder().decode(value).split('\n')[0]!).url))).status !== 200) throw new Error('The executable does not serve its context')
+  } finally { executable.kill('SIGTERM') }
+  if (await executable.exited !== 0) throw new Error('The executable did not stop cleanly')
+  console.log('PASS: the installed command compiles an app into an executable')
 }
 const temp = await mkdtemp(join(tmpdir(), 'monoripper-package-'))
 let lean: string | undefined

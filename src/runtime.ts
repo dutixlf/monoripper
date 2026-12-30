@@ -20,6 +20,7 @@ import { inspectRelease } from './release'
 import { validDigest } from './archive'
 import { registryBase, validToken, type RegistryEndpoint } from './registry-client'
 import { bypassProxyForLoopback } from './loopback'
+import { assertCanStartWorkers } from './embedded'
 import type { AutoscalePolicy, ControlStatus, Operation, SetAutoscaleRequest, SetContextRequest, WorkerStatus } from './control-types'
 
 export interface Runtime {
@@ -75,6 +76,7 @@ async function bootstrapRelease(reference: string, root: string): Promise<Bootst
 }
 
 export async function serve(input: ServeOptions | ReleaseServeOptions): Promise<Runtime> {
+  assertCanStartWorkers((input as RuntimeOptions | undefined)?.release !== undefined)
   let options = input as RuntimeOptions
   assertKeys(options, ['app', 'root', 'release', 'registry', 'capacity', 'cluster', 'services', 'autoscale', 'initial', 'http', 'lifecycle', 'env', 'onDiagnostic', 'control', 'dataDir', 'environment', 'recovery', 'startupSignal', 'admin', 'logging'], 'serve')
   validateRuntimeConfig(options)

@@ -9,6 +9,7 @@ import { runtimeCompatibility } from './release'
 import { validDigest } from './archive'
 import { registryBase, validToken } from './registry-client'
 import { bypassProxyForLoopback } from './loopback'
+import { assertCanStartWorkers } from './embedded'
 import { publicError, stripHopByHop } from './http'
 import { clientIdleSeconds, proxy as relayRequest } from './proxy'
 import { startWorker, websocketLimits, type ManagedWorker } from './process-worker'
@@ -117,6 +118,7 @@ interface Assigned { worker: ManagedWorker; context: string; release: string; se
  * ports, relays their services calls to the controller, and reports liveness. It never decides placement itself.
  */
 export async function startNode(input: NodeConfig): Promise<NodeAgent> {
+  assertCanStartWorkers(true)
   validateNodeConfig(input)
   const config = structuredClone(input)
   bypassProxyForLoopback()

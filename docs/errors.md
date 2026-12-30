@@ -5,7 +5,7 @@
 - [When starting](#when-starting)
 - [In the status](#in-the-status)
 - [Diagnostics](#diagnostics)
-- [From check and pack](#from-check-and-pack)
+- [From check, pack and compile](#from-check-pack-and-compile)
 - [From the registry and release cache](#from-the-registry-and-release-cache)
 - [Between controller and node agents](#between-controller-and-node-agents)
 
@@ -69,6 +69,7 @@ A wrong secret gives `UNAUTHENTICATED`. A malformed message gives `INTERNAL`.
 | `STATE_LOCKED` | Another controller uses this state directory |
 | `INVALID_STATE` | The snapshot is damaged, belongs to another project or environment, or the manifest has other contexts. The message says which. Nothing was changed |
 | `PERSISTENCE_UNSUPPORTED` | Saved state needs Linux |
+| `UNSUPPORTED_EXECUTABLE` | Build with [`monoripper compile`](executable.md), not `bun compile`. An executable cannot run releases or a node agent |
 | `SHUTTING_DOWN` | The start was cancelled |
 
 ## In the status
@@ -104,7 +105,7 @@ Errors inside a running replica. They go to [`onDiagnostic`](sdk.md#serve) with 
 
 `services.fetch` throws `SERVICES_UNAVAILABLE` outside a running context, and `INVALID_ARGUMENT` if its first argument is not a path or the [claims](contexts.md#calls-between-contexts) are too large.
 
-## From check and pack
+## From check, pack and compile
 
 | Code | What to do |
 | --- | --- |
@@ -117,6 +118,9 @@ Errors inside a running replica. They go to [`onDiagnostic`](sdk.md#serve) with 
 | `PACK_UNRESOLVED_IMPORT` | An import is neither bundled nor provided by the runtime |
 | `PACK_FAILED` | The bundler failed; its output is in the message |
 | `PACK_CANCELLED` | A signal stopped it. Temporary files are removed |
+| `COMPILE_CHECK_FAILED` | `check` found problems; they are in the message |
+| `COMPILE_FAILED` | Bun refused the app, usually for a type error; its output is in the message |
+| `UNSUPPORTED_BUN` | [`compile`](executable.md) needs Bun 1.5.0 or newer |
 | `ELYSIA_NOT_FOUND` | Install `elysia` next to `monoripper` |
 
 ## From the registry and release cache

@@ -1,8 +1,9 @@
 /**
- * Opt-in soak test: `bun run test:soak [--minutes 10] [--concurrency 24] [--seed 1] [--cluster]`.
+ * Opt-in soak test: `bun run test:soak [--minutes 10] [--concurrency 24] [--seed 1] [--cluster | --compiled]`.
  * Runs the CLI in its own process under mixed HTTP/WebSocket load while it kills and freezes workers, scales and restarts
  * contexts, and kills or restarts the controller. Fails on any wrong response, on errors that no injected fault explains,
  * on lost recovery, on leaked processes, and on growth of memory, descriptors or in-flight accounting.
+ * With --compiled the gateway and its replicas are one executable built by `monoripper compile`; needs Bun 1.5.
  * With --cluster the runtime serves releases on itself and two node agents, and the run also deploys and kills or stops agents.
  */
 import { createHash } from 'node:crypto'
@@ -11,13 +12,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { connectControl, pack, publishRelease, startRegistry, type ControlClient, type Registry } from '../../src/index'
+import { compile } from '../../src/compile'
 import { processStart, sameProcessAlive, until } from '../helpers/control'
 import { caFile, freePort, launchCli, tls } from '../helpers/releases'
 
-const { values } = parseArgs({ options: { minutes: { type: 'string', default: '10' }, concurrency: { type: 'string', default: '24' }, seed: { type: 'string', default: '1' }, cluster: { type: 'boolean', default: false } } })
+const { values } = parseArgs({ options: { minutes: { type: 'string', default: '10' }, concurrency: { type: 'string', default: '24' }, seed: { type: 'string', default: '1' }, cluster: { type: 'boolean', default: false }, compiled: { type: 'boolean', default: false } } })
 const minutes = Number(values.minutes), concurrency = Number(values.concurrency)
 let state = Number(values.seed) >>> 0
 if (!(minutes > 0) || !Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('Invalid --minutes or --concurrency')
+if (values.cluster && values.compiled) throw new Error('An executable cannot serve releases; use --cluster or --compiled')
 /** Deterministic choices (mulberry32); timing still varies between runs. */
 const random = () => { state = (state + 0x6d2b79f5) | 0; let t = Math.imul(state ^ (state >>> 15), 1 | state); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
 const pick = (max: number) => Math.floor(random() * max)
@@ -65,7 +68,7 @@ async function prepareCluster(): Promise<string> {
 }
 
 async function start(): Promise<Controller> {
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, '../../src/cli.ts'), 'serve', '--config', configFile], {
+  const child = Bun.spawn(command, {
     env: { ...process.env, MONORIPPER_CONTROL_TOKEN: token, SOAK_DATA_DIR: dataDir }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const listening = Promise.withResolvers<{ url: string; adminUrl: string; controlAddress: string }>()
   const read = async (stream: ReadableStream<Uint8Array>) => {
@@ -291,6 +294,8 @@ const samples: { at: number; pid: number; rssMb: number; fds: number }[] = []
 async function sample() { try { samples.push({ at: elapsed(), pid: controller.child.pid, ...await usage(controller.child.pid) }) } catch { /* the controller is being replaced */ } }
 
 const configFile = values.cluster ? await prepareCluster() : join(import.meta.dir, 'config.ts')
+const command = values.compiled ? [(await compile({ config: configFile, out: join(dataDir, 'soak') })).file]
+  : [process.execPath, join(import.meta.dir, '../../src/cli.ts'), 'serve', '--config', configFile]
 controller = await start()
 try {
   await until(settled, 30_000) // With node agents the runtime may start before they connect.

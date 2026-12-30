@@ -4,8 +4,8 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { loadApp, loadRuntimeConfig } from './config'
 import { checkApp } from './check'
-import { serve } from './runtime'
-import { MonoripperError, type RuntimeSettings } from './definitions'
+import { describe, listenOverrides, reportFailure, serveProcess } from './serve-process'
+import { MonoripperError } from './definitions'
 import type { Operation } from './control-types'
 import type { ControlClient } from './control-client'
 import type { RegistryEndpoint } from './registry-client'
@@ -13,8 +13,8 @@ import { GrpcError, status as grpc } from './grpc'
 import { validDigest } from './archive'
 import { randomUUID } from 'node:crypto'
 
-type Options = Record<string, { type: 'string' | 'boolean' }>
-type Values = Record<string, string | boolean | undefined>
+type Options = Record<string, { type: 'string' | 'boolean'; multiple?: true }>
+type Values = Record<string, string | boolean | string[] | undefined>
 const text = { type: 'string' } as const, flag = { type: 'boolean' } as const
 const control: Options = { controller: text, project: text, environment: text, 'token-env': text, 'ca-file': text, 'server-name': text, tls: flag }
 const wait: Options = { wait: flag, 'timeout-ms': text }
@@ -26,6 +26,7 @@ export interface Command { usage: string; options: Options; positionals?: number
 export const commands: Record<string, Command> = {
   serve: { usage: 'serve --config <file> [--host <host>] [--port <port>]', options: { config: text, host: text, port: text }, run: serveConfig },
   check: { usage: 'check --app <manifest>', options: { app: text }, run: check },
+  compile: { usage: 'compile --config <file> --out <executable> [--asset <path>]...', options: { config: text, out: text, asset: { ...text, multiple: true } }, run: compileApp },
   pack: { usage: 'pack --app <manifest> --out <release.tar.gz> [--label <label>]', options: { app: text, out: text, label: text }, run: packRelease },
   publish: { usage: 'publish <release.tar.gz> --registry <url> [--token-env <name>] [--ca-file <pem>] [--output <release.json>]', options: { ...registry, output: text }, positionals: 1, run: publish },
   releases: { usage: 'releases --registry <url> --project <name> [--token-env <name>] [--ca-file <pem>]', options: { ...registry, project: text }, run: releases },
@@ -69,13 +70,6 @@ function scopeName(values: Values, name: string) {
   return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value) ? value : usage(`Invalid --${name} name`)
 }
 const requiredInteger = (values: Values, name: string, low: number, high: number) => integer(values, name, low, high) ?? usage(`--${name} is required`)
-/** Bun's resolve and syntax errors are not Error instances, and a module with several problems throws an AggregateError. */
-function describe(error: unknown): string {
-  if (error instanceof AggregateError && error.errors.length) return error.errors.map(describe).join('\n')
-  if (error instanceof MonoripperError) return `${error.code}: ${error.message}`
-  const message = (error as { message?: unknown } | undefined)?.message
-  return typeof message === 'string' && message ? message : String(error)
-}
 
 async function writeAtomically(path: string, text: string) {
   const temporary = `${path}.${crypto.randomUUID()}.tmp`
@@ -238,6 +232,14 @@ async function packRelease(values: Values) {
   print(await pack({ app, out, signal: interrupt.signal, ...(values.label ? { label: String(values.label) } : {}) }))
 }
 
+async function compileApp(values: Values) {
+  const config = required(values, 'config'), out = required(values, 'out')
+  const { compile } = await import('./compile')
+  // Exiting through the exit event removes the unfinished file.
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => process.exit(code))
+  print(await compile({ config, out, assets: (values.asset ?? []) as string[], onWarning: message => console.error(`warning: ${message}`) }))
+}
+
 async function check(values: Values) {
   const settings = await loadApp(required(values, 'app'))
   const diagnostics = checkApp(settings.app, { root: settings.root })
@@ -250,35 +252,8 @@ async function check(values: Values) {
 async function serveConfig(values: Values) {
   const config = required(values, 'config')
   const port = integer(values, 'port', 0, 65535)
-  const overrides: Partial<RuntimeSettings> = {}
-  if (values.host !== undefined || port !== undefined) {
-    overrides.http = { ...(values.host !== undefined ? { host: String(values.host) } : {}), ...(port !== undefined ? { port } : {}) }
-  }
-  const startup = new AbortController()
-  let runtime: Awaited<ReturnType<typeof serve>> | undefined
-  let stopping = false
-  const shutdown = () => {
-    if (stopping) return
-    stopping = true
-    startup.abort()
-    if (runtime) runtime.stop().then(() => process.exit(0), error => {
-      console.error(describe(error))
-      process.exit(1)
-    })
-  }
-  process.on('SIGTERM', shutdown)
-  process.on('SIGINT', shutdown)
-  try {
-    const settings = await loadRuntimeConfig(config, overrides)
-    if (stopping) return
-    runtime = await serve({ ...settings, startupSignal: startup.signal })
-    if (stopping) { await runtime.stop(); return }
-    console.log(JSON.stringify({ event: 'listening', url: runtime.url.href, workers: runtime.status(), ...(runtime.controlAddress ? { controlAddress: runtime.controlAddress } : {}), ...(runtime.adminUrl ? { adminUrl: runtime.adminUrl.href } : {}), ...(runtime.clusterUrl ? { clusterUrl: runtime.clusterUrl.href } : {}) }))
-  } catch (error) {
-    if (!(stopping && error instanceof MonoripperError && error.code === 'SHUTTING_DOWN')) throw error
-  } finally {
-    if (!runtime) { process.off('SIGTERM', shutdown); process.off('SIGINT', shutdown) }
-  }
+  const overrides = listenOverrides(values.host === undefined ? undefined : String(values.host), port)
+  await serveProcess(() => loadRuntimeConfig(config, overrides))
 }
 
 /** Registry and node agent: start from a config file, stop cleanly on SIGTERM/SIGINT. */
@@ -322,8 +297,5 @@ async function main() {
 }
 
 if (import.meta.main) {
-  main().catch(error => {
-    console.error(describe(error))
-    process.exitCode ||= error instanceof MonoripperError && ['INVALID_COMMAND', 'INVALID_CONFIG', 'INVALID_ARGUMENT'].includes(error.code) ? 2 : 1
-  })
+  main().catch(reportFailure)
 }

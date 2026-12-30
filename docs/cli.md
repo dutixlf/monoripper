@@ -6,6 +6,7 @@ Run commands with `bunx monoripper <command>` in a project that has the package 
 | --- | --- |
 | [`serve`](#serve) | starts the gateway and the contexts |
 | [`check`](#check) | finds imports between contexts |
+| [`compile`](#compile) | builds one executable from an app |
 | [`status`](#status) | prints the state of a running controller |
 | [`scale`](#scale) | changes a replica count |
 | [`autoscale`](#autoscale) | sets or removes an autoscaling policy |
@@ -31,7 +32,7 @@ Results are JSON on stdout. Everything else goes to stderr: errors, which usuall
 | 2 | Invalid command, option or configuration. Options, names included, are checked before any connection is made |
 | 3 | Accepted, but not finished: `--wait` ran out of time or lost the controller. The operation goes on, and stderr has the command that resumes waiting |
 
-`pack` stopped by a signal exits with 130 (SIGINT) or 143 (SIGTERM).
+`pack` or `compile` stopped by a signal exits with 130 (SIGINT) or 143 (SIGTERM).
 
 ## serve
 
@@ -48,6 +49,16 @@ bunx monoripper check --app monoripper.app.ts
 ```
 
 Prints `{"status":"PASS","diagnostics":[]}` on stdout, or `FAIL` with the list of problems, and exits with 1 on problems. A readable version goes to stderr. Needs `typescript`. See [the import check](contexts.md#the-import-check).
+
+## compile
+
+```sh
+bunx monoripper compile --config monoripper.config.ts --out <file> [--asset <path>]...
+```
+
+Builds [an executable](executable.md) from a source-mode config and prints `project`, `bun`, `bytes` and `file`. Needs Bun 1.5.0 and `typescript`. `--asset` embeds a file or folder and can be repeated. The output file is replaced in one step, and a failed build leaves the old one.
+
+The executable takes `--host`, `--port` and `--help`.
 
 ## Commands that talk to a controller
 

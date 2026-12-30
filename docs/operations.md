@@ -126,6 +126,8 @@ The [container example](../examples/container/README.md) builds a non-root Debia
 
 Give the container engine a stop timeout longer than `lifecycle.shutdownTimeoutMs`, or it will kill replicas while they drain. The example embeds a source app. For [release mode](releases.md#run-from-a-release), set `release` and mount the registry secret.
 
+An app [compiled to an executable](executable.md) needs no Bun in the image, only glibc and `/proc`.
+
 All replicas share the container's memory and CPU limits.
 
 ## Backups
@@ -134,4 +136,4 @@ The state directory holds desired counts, releases, policies and the operation h
 
 ---
 
-← [Cluster](cluster.md) · [All documentation](README.md) · [Upgrade from 0.x](upgrading.md) →
+← [Cluster](cluster.md) · [All documentation](README.md) · [Executable](executable.md) →

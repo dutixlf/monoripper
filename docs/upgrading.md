@@ -94,4 +94,4 @@ To go back to 1.0, first remove the options it does not know from the config: `r
 
 ---
 
-← [Operations](operations.md) · [All documentation](README.md) · [Configuration](configuration.md) →
+← [Executable](executable.md) · [All documentation](README.md) · [Configuration](configuration.md) →

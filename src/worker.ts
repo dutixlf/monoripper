@@ -1,6 +1,7 @@
 import type { AnyElysia } from 'elysia'
 import { pathToFileURL } from 'node:url'
 import type { AppDefinition, BunServeHandlers, BunServed, ContextDefinition, ContextInput, Ownership, ResourceDefinition } from './definitions'
+import { embeddedApp } from './embedded'
 import { ownsRoute } from './ownership'
 
 export interface WorkerSpec {
@@ -82,7 +83,7 @@ async function start(spec: WorkerSpec): Promise<void> {
   for (const name of declaration.resources ?? []) {
     const descriptor = spec.app.resources![name]!
     if (!descriptor.contexts.includes(spec.context)) throw new Error(`Resource not allowed: ${name}`)
-    const definition = (await import(pathToFileURL(descriptor.entry).href)).default as ResourceDefinition<unknown>
+    const definition = (await (embeddedApp()?.resources[name] ?? (() => import(pathToFileURL(descriptor.entry).href)))()).default as ResourceDefinition<unknown>
     if (typeof definition?.start !== 'function' || (definition.stop !== undefined && typeof definition.stop !== 'function')) {
       throw new Error(`Resource ${name} must export valid start/stop functions as default`)
     }
@@ -90,7 +91,7 @@ async function start(spec: WorkerSpec): Promise<void> {
     resources.push({ definition, value })
     values.set(name, value)
   }
-  context = (await import(pathToFileURL(declaration.entry).href)).default as ContextDefinition
+  context = (await (embeddedApp()?.contexts[spec.context] ?? (() => import(pathToFileURL(declaration.entry).href)))()).default as ContextDefinition
   if (typeof context?.create !== 'function' || (context.stop !== undefined && typeof context.stop !== 'function')
     || (context.metrics !== undefined && typeof context.metrics !== 'function')) {
     throw new Error('Context must export valid create/stop/metrics functions as default')
@@ -126,7 +127,9 @@ async function start(spec: WorkerSpec): Promise<void> {
 
 /** Elysia is an optional peer; contexts that only call serve() run without it. */
 async function loadElysia(): Promise<typeof import('elysia') | undefined> {
-  try { Bun.resolveSync('elysia', import.meta.dir) } catch { return undefined }
+  const embedded = embeddedApp()
+  if (embedded) { if (!embedded.elysia) return undefined }
+  else try { Bun.resolveSync('elysia', import.meta.dir) } catch { return undefined }
   return import('elysia')
 }
 

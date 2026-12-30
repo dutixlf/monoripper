@@ -10,7 +10,7 @@ bun install --frozen-lockfile
 bun src/cli.ts serve --config examples/local/monoripper.config.ts
 ```
 
-Open `http://127.0.0.1:3000/api/user/status`. Use Bun 1.3.13, the version in `.bun-version`, and Bun for installing too, not npm. The test suite also passes on 1.4.5. `nix develop` gives you the pinned Bun, bun2nix and Python; the flake refuses to evaluate if its Bun differs from `.bun-version`.
+Open `http://127.0.0.1:3000/api/user/status`. Use Bun 1.3.13, the version in `.bun-version`, and Bun for installing too, not npm. The test suite also passes on 1.4.5 and 1.5.0; the tests of `compile` run only on 1.5. `nix develop` gives you the pinned Bun, bun2nix and Python; the flake refuses to evaluate if its Bun differs from `.bun-version`.
 
 ## Where things are
 
@@ -60,7 +60,7 @@ The soak test is run on request:
 bun run test:soak --minutes 10
 ```
 
-It starts the real CLI under HTTP and WebSocket load, kills replicas and the controller, scales contexts, and checks response bodies, recovery, leaked processes and memory. `--concurrency` (24) and `--seed` (1) change the load. With `--cluster` it runs releases on two node agents as well, deploys under load, and kills and stops agents.
+It starts the real CLI under HTTP and WebSocket load, kills replicas and the controller, scales contexts, and checks response bodies, recovery, leaked processes and memory. `--concurrency` (24) and `--seed` (1) change the load. With `--compiled` it runs the app as [an executable](executable.md), which needs Bun 1.5. With `--cluster` it runs releases on two node agents as well, deploys under load, and kills and stops agents.
 
 Two suites need rootless Podman and are run on request:
 

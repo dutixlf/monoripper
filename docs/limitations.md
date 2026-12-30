@@ -22,6 +22,7 @@ What Monoripper 1.1.0 does not do, and what that means for you.
 
 - Every scale-down, deploy and stop ends the HTTP streams and WebSockets of the replicas it stops. Clients must reconnect.
 - The response headers, a slow upload included, must arrive within `lifecycle.requestTimeoutMs`, or within the limit of [the route](contexts.md#route-ownership). There is no limit for an upload alone.
+- A response body of more than about 64 KB usually reaches the client chunked, without `Content-Length`, so downloads show no total size.
 - `ws.publish()` does not cross replicas.
 - The gateway has no TLS and no authentication. [Put a proxy in front](operations.md#public-traffic).
 
@@ -45,7 +46,8 @@ The [security review](../specs/security/REVIEW.md) has the details.
 
 - Linux only. Saved state needs glibc, so it does not work on Alpine.
 - Elysia 1.4.30 is the only accepted version.
-- Bun 1.3.13 or newer. Tested on 1.3.13 and 1.4.5.
+- Bun 1.3.13 or newer. Tested on 1.3.13, 1.4.5 and 1.5.0.
+- [Executables](executable.md) need Bun 1.5 and cannot run releases or node agents.
 
 Use Bun 1.4.4 or newer in production. On Bun 1.3 the built-in HTTP server has two weaknesses that Monoripper cannot hide. A slow client costs the gateway the unread part of a response body in memory, so slow downloads of large files can use up its memory. And a response that is cut, for example because its replica died, closes the connection up to 4 seconds late. [Streaming](websocket.md#streaming-and-sse) and [WebSockets](websocket.md#backpressure-and-memory) have the details.
 

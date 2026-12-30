@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `monoripper compile` builds a source-mode app into one executable with the ahead-of-time compiler of Bun 1.5. It needs no Bun and no `node_modules` where it runs, starts about four times
+  faster and uses about a third less memory. [Compile to an executable](docs/executable.md) has the numbers and the differences.
+- `serve()` in an executable built with `bun compile` or `bun build --compile` stops with `UNSUPPORTED_EXECUTABLE`. Before, each replica was another copy of the program that started
+  replicas of its own, until the machine ran out of processes.
+- Tested on Bun 1.5.0 as well.
+
 ## 1.1.0
 
 Compatible with 1.0.0: SDK, configs, CLI, control protocol, saved state and releases keep working unchanged. New options are off by default; the choice of replica for a request changed for everyone.

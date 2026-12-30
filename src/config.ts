@@ -152,10 +152,13 @@ export function trustedProxyList(entries: unknown): BlockList {
 
 export async function loadApp(filename: string): Promise<{ app: AppDefinition; root: string }> {
   const path = resolve(filename)
-  const module = await import(pathToFileURL(path).href)
+  return { app: appFrom(await import(pathToFileURL(path).href)), root: dirname(path) }
+}
+/** The manifest a module exports as `default` or `app`, validated. */
+export function appFrom(module: { default?: unknown; app?: unknown }): AppDefinition {
   const app = module.default ?? module.app
-  validateApp(app)
-  return { app: structuredClone(app), root: dirname(path) }
+  validateApp(app as AppDefinition)
+  return structuredClone(app) as AppDefinition
 }
 
 /** Trusted TypeScript/JavaScript source-mode config. No automatic file discovery or config-file watch. */
@@ -168,7 +171,12 @@ export async function loadConfig(filename: string, overrides: Partial<RuntimeSet
 /** Loads a source-mode (`app`) or release-mode (`release`) config. */
 export async function loadRuntimeConfig(filename: string, overrides: Partial<RuntimeSettings> = {}): Promise<ServeOptions | ReleaseServeOptions> {
   const path = resolve(filename)
-  const original = (await import(pathToFileURL(path).href)).default as RuntimeConfig | ReleaseRuntimeConfig
+  return resolveRuntimeConfig((await import(pathToFileURL(path).href)).default, dirname(path), overrides, loadApp)
+}
+
+/** Validates a config and applies overrides. Its relative paths start from `base`; `load` reads the app manifest. */
+export async function resolveRuntimeConfig(input: unknown, base: string, overrides: Partial<RuntimeSettings>, load: typeof loadApp): Promise<ServeOptions | ReleaseServeOptions> {
+  const original = input as RuntimeConfig | ReleaseRuntimeConfig
   const keys = ['app', 'release', 'registry', 'capacity', 'cluster', 'services', 'autoscale', 'initial', 'http', 'lifecycle', 'env', 'recovery', 'environment', 'dataDir', 'control', 'admin', 'logging']
   assertKeys(original, keys, 'config')
   validateRuntimeConfig(original)
@@ -186,7 +194,6 @@ export async function loadRuntimeConfig(filename: string, overrides: Partial<Run
     env: { ...original.env, ...overrides.env },
   }
   validateRuntimeConfig(config)
-  const base = dirname(path)
   if ((config.app === undefined) === (config.release === undefined)) throw new MonoripperError('INVALID_CONFIG', 'Set exactly one of config.app (source mode) and config.release (release mode)')
   if (config.app !== undefined && (typeof config.app !== 'string' || !config.app)) throw new MonoripperError('INVALID_CONFIG', 'config.app must be a manifest path')
   const reference = config.release as string | undefined
@@ -200,5 +207,5 @@ export async function loadRuntimeConfig(filename: string, overrides: Partial<Run
   const { app: manifest, ...rest } = config
   if (manifest === undefined) return { ...rest, ...files, release: files.release ?? reference!, root: base } as ReleaseServeOptions
   const { release: _release, registry: _registry, cluster: _cluster, ...source } = { ...rest, ...files }
-  return { ...source, ...await loadApp(resolve(base, manifest as string)) }
+  return { ...source, ...await load(resolve(base, manifest as string)) }
 }

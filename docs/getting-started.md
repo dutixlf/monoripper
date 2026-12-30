@@ -2,7 +2,7 @@
 
 You will build an app with two contexts, run them as separate processes, scale one, kill one and see the import check fail.
 
-You need Linux and Bun 1.3.13 or newer. Monoripper is tested on 1.3.13 and 1.4.5; for production [use 1.4.4 or newer](limitations.md#platforms).
+You need Linux and Bun 1.3.13 or newer. Monoripper is tested on 1.3.13, 1.4.5 and 1.5.0; for production [use 1.4.4 or newer](limitations.md#platforms).
 
 ## 1. Install
 

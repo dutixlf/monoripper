@@ -18,7 +18,7 @@ The target audience is small projects that outgrow one process but do not yet ne
 
 Design examples are **target API / pseudocode**, not a complete list of implemented features.
 serve/check/pack/publish/deploy/registry/node, protobuf control (scale, deploy, status, operation, autoscale), persistent desired state, recovery, node agents and autoscaling work.
-Verified: Bun 1.3.13 and 1.4.5, Elysia 1.4.30, gRPC JS 1.14.6 (tests only), and TypeScript 5.9.3.
+Verified: Bun 1.3.13, 1.4.5 and 1.5.0, Elysia 1.4.30, gRPC JS 1.14.6 (tests only), and TypeScript 5.9.3.
 
 ## Confirmed decisions
 

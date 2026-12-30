@@ -16,6 +16,7 @@ These pages describe `1.1.0`. If you run a 0.x version, read [Upgrade from 0.x](
 - [Releases](releases.md): pack, publish, deploy, roll back
 - [Cluster and autoscaling](cluster.md)
 - [Operations](operations.md): probes, metrics, logs, proxies, containers
+- [Compile to an executable](executable.md): one file without Bun or `node_modules`, needs Bun 1.5
 - [Upgrade](upgrading.md): from 1.0, and from 0.x with its breaking changes, state files and going back
 
 ## Reference
@@ -44,6 +45,7 @@ These pages describe `1.1.0`. If you run a 0.x version, read [Upgrade from 0.x](
 | add a machine | [Cluster](cluster.md#add-a-node) |
 | replace a cluster certificate | [Certificates](cluster.md#certificates) |
 | scale with load | [Autoscaling](cluster.md#autoscaling) |
+| ship the app as one file | [Executable](executable.md) |
 | set up liveness and readiness probes | [Probes](operations.md#probes) |
 | find out why a replica keeps dying | [Recovery](control.md#recovery) |
 | find out what an error means | [Error codes](errors.md) |

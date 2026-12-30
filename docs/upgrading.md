@@ -1,6 +1,6 @@
 # Upgrade from 0.x
 
-If you run 1.0, only [the last section](#from-10-to-11) is for you. The rest of this page is for moving from `0.1.0-prototype` or `0.2.0-prototype` to 1.x. The full list of changes is in the [changelog](../CHANGELOG.md); entries there marked **Breaking** are all covered here.
+If you run 1.x, only the last sections are for you: [from 1.0 to 1.1](#from-10-to-11) and [from 1.1 to 1.2](#from-11-to-12). The rest of this page is for moving from `0.1.0-prototype` or `0.2.0-prototype` to 1.x. The full list of changes is in the [changelog](../CHANGELOG.md); entries there marked **Breaking** are all covered here.
 
 ## Steps
 
@@ -8,7 +8,7 @@ If you run 1.0, only [the last section](#from-10-to-11) is for you. The rest of 
 2. Let running operations finish: `status` shows no context with fewer ready replicas than desired, and `operation --id <id> --wait` returns for the last one.
 3. Stop the runtime, and in a cluster all node agents.
 4. Back up the state directory.
-5. Run `bun add monoripper@1.1.0` everywhere, then start the controller and the agents. In release mode the registry or the bootstrap archive must be reachable for this start.
+5. Run `bun add monoripper@1.2.0` everywhere, then start the controller and the agents. In release mode the registry or the bootstrap archive must be reachable for this start.
 
 You can upgrade Bun in the same step or later. Releases built with an older Bun of the same major version keep running.
 
@@ -91,6 +91,14 @@ One thing behaves differently without a new option: a request goes to the replic
 In a cluster, 1.0 and 1.1 controllers and agents work together, so you can upgrade the machines one after another. Until an agent runs 1.1 it ignores `recovery.unresponsiveMs`. `monoripper restart` needs a 1.1 controller; a 1.0 controller refuses it with `INVALID_ARGUMENT`.
 
 To go back to 1.0, first remove the options it does not know from the config: `recovery.unresponsiveMs` and `lifecycle.startConcurrency`. The state file and releases need no change. 1.0 ignores `requestTimeoutMs` in ownership rules and applies `lifecycle.requestTimeoutMs` to every route.
+
+## From 1.1 to 1.2
+
+Nothing has to change. Stop the runtime, run `bun add monoripper@1.2.0` and start it again. There are no new config options, so going back to 1.1 needs no change either. In a cluster, 1.0, 1.1 and 1.2 work together.
+
+New is [`monoripper compile`](executable.md), which needs Bun 1.5. The state directory can be used by `monoripper serve` and by an executable in turn, but mind the [working directory](executable.md#what-changes-at-run-time): a relative `dataDir` can point to another place.
+
+If you built an executable from a file that calls `serve()` with `bun compile` or `bun build --compile`, it now stops with `UNSUPPORTED_EXECUTABLE`.
 
 ---
 

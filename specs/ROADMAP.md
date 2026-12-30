@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Status: e01–e03 implemented and released as 1.0.0, additive features as 1.1.0. Automated checks passed ([e02](verifications/e02-verify.yaml), [e03](verifications/e03-verify.yaml)); no user acceptance test is recorded.
+Status: e01–e03 implemented and released as 1.0.0, additive features as 1.1.0 and 1.2.0. Automated checks passed ([e02](verifications/e02-verify.yaml), [e03](verifications/e03-verify.yaml)); no user acceptance test is recorded.
 Purpose: deliver verifiable value through vertical slices.
 The full product includes e01–e03. Exclusion from e01 does not cancel a requirement.
 
@@ -113,6 +113,8 @@ e03 gate: fake-clock tests are deterministic. Real load measurements cannot be r
 Consider a later `v1.1.0` for additive capabilities on the stable `v1.0.0` baseline. Keep the existing SDK, config, CLI and wire contracts working with the new options disabled. Verify that contract with a consumer test suite before calling the release backward-compatible. Breaking contract changes are not part of `v1.1.0`.
 
 Released on that basis as 1.1.0: `restart`, `recovery.unresponsiveMs`, `lifecycle.startConcurrency`, `requestTimeoutMs` in ownership rules, balancing by unanswered requests, `listReleases` and `deleteRelease`. The consumer test suite is `bun run test:compat` with `tests/contract`, see [development](../docs/development.md#compatibility-with-100).
+
+1.2.0 adds `monoripper compile`, a source-mode app as one executable built with Bun 1.5. Releases and node agents in executables are not supported.
 
 ## Plan verification
 

@@ -44,12 +44,12 @@ implementation_decisions:
   - Public types stay compatible: RuntimeConfig/ServeOptions keep app required; release mode uses ReleaseRuntimeConfig/ReleaseServeOptions and loadRuntimeConfig.
   - State schema 2 adds releases/serving/lastGood/autoscale; schema 1 files migrate on open (older binaries cannot read schema 2).
 pending_approval:
-  - npm publication of 1.1.0 needs the owner's one-time password.
+  - npm publication of 1.2.0 needs the owner's one-time password.
 blockers: []
 commit_policy: Commit verified stable checkpoints only. Check RED tests without separate failing commits.
 environment:
   bun: 1.3.13
-  bun_also_tested: 1.4.5
+  bun_also_tested: 1.4.5, 1.5.0
   bun_path: /nix/store/<hash>-bun-1.3.13/bin/bun
   bootstrap: nix shell nixpkgs#bun
   elysia: 1.4.30
@@ -92,6 +92,6 @@ validation:
   landing_evidence: specs/verifications/landing-workflow.md
   line_coverage_instrumented_process_percent: 98.29
 handoff:
-  next_action: Tag and publish 1.1.0.
+  next_action: Tag and publish 1.2.0.
   entrypoint: specs/epics/e03-cluster/e03s03-autoscaling.md
   gate: e01_e03_automated_passed_no_user_uat_recorded

@@ -14,4 +14,4 @@ development_status:
   e03s01: implemented
   e03s02: implemented
   e03s03: implemented
-note: All e01-e03 automated checks pass. Released as 1.0.0, additive features as 1.1.0. No user acceptance test is recorded.
+note: All e01-e03 automated checks pass. Released as 1.0.0, additive features as 1.1.0 and 1.2.0. No user acceptance test is recorded.

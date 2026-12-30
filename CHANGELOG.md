@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+Compatible with 1.0.0 and 1.1.0: SDK, configs, CLI, control protocol, saved state and releases keep working unchanged.
+[Upgrade from 1.1](docs/upgrading.md#from-11-to-12) has the details.
 
 - `monoripper compile` builds a source-mode app into one executable with the ahead-of-time compiler of Bun 1.5. It needs no Bun and no `node_modules` where it runs, starts about four times
   faster and uses about a third less memory. [Compile to an executable](docs/executable.md) has the numbers and the differences.
